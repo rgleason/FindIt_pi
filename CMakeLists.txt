@@ -19,7 +19,7 @@
 ## *   xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx,                                       *
 ## *   xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx                                       *
 #-----------------------------------------------------------------------------
-# Frontend2 Author: Jon Gough Testplugin(TP) v1.0.359.0 09/12/2025 DD/MM/YYYY
+# Frontend2 Author: Jon Gough Testplugin(TP) v1.0.368 12/11/2026 DD/MM/YYYY
 # buildCI:yes useODAPI:no validateJSON:no
 # ---------------------------------------------------------------------------
 ## -- When changing this file do NOT change the order of the sections.    -- ##
@@ -71,13 +71,17 @@ set(LONG_DESCRIPTION "Stowage PlugIn for OpenCPN")
 
 set(VERSION_MAJOR "1")
 set(VERSION_MINOR "3")
-set(VERSION_PATCH "57")
+set(VERSION_PATCH "58")
 set(VERSION_TWEAK "0")
-set(VERSION_DATE  "14/05/2025")#DD/MM/YYYY format
+set(VERSION_DATE  "15/12/2026")#DD/MM/YYYY format
 set(OCPN_MIN_VERSION "ov58")
 
 set(OCPN_API_VERSION_MAJOR "1")
 set(OCPN_API_VERSION_MINOR "18")
+
+set(WX_VER "32")
+set(WX_VER_PATCH "8")
+
 set(TP_COMMENT "  * Release using CI")
 
 set(PARENT "opencpn")
@@ -139,6 +143,7 @@ project(${PACKAGE})
 
 set(CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/cmake")
 
+
 ##========================================================
 
 include("PluginSetup")
@@ -180,6 +185,7 @@ SET(HDRS
      include/icons.h
 )
 
+
 add_definitions(-DPLUGIN_USE_SVG)
 
 ## ----- Section above - Add your project SET(SRCS and SET(HDRS  etc.-------##
@@ -205,13 +211,11 @@ set(SRC ${SRCS} ${HDRS} )
 
 include_directories(BEFORE ${PROJECT_SOURCE_DIR}/include)
 
+
 # Change target_sources to match your project needs.
 # ==============================================================
 
 target_sources(${PACKAGE_NAME} PUBLIC ${SRC} )
-
-## Change target_sources to match your project needs.
-##==============================================================
 
 if (NOT OCPN_FLATPAK_CONFIG)
   # Build environment not available when flatpak is being configured so
@@ -261,6 +265,7 @@ include("PluginPackage")
 
 ##================================================================
 ## ----- Do not change section above - needed to configure build process --##
+
 
 message(STATUS "${CMLOC}include directories: ")
 get_property(
