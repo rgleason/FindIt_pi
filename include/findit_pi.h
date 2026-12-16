@@ -82,6 +82,10 @@ public:
     void UpdateAuiStatus(void);
 
     void SetDefaults(void);
+
+    void SaveWindow();          // remember the size and position
+    void CloseFindItWindow();   // without saving the data
+    bool isDarkScheme();
 	
 	void OnPanelPaint(wxPaintEvent& event);
 
@@ -108,6 +112,13 @@ private:
     int               m_hide_id;
 
     int				m_leftclick_tool_id;
+
+    PI_ColorScheme    m_colorScheme;
+    int               m_windowX, m_windowY;
+    int               m_windowWidth, m_windowHeight;    // for 96 DPI; -1: not known
+
+    void              InsertTool();
+    void              PlaceWindow();
 
     void				SaveConfig();
     void				LoadConfig();

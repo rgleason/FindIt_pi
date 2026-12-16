@@ -14,6 +14,8 @@
 #ifndef __findit__
 #define __findit__
 
+#include <string>
+
 // main wxWidgets header file
 #include <wx/wx.h>
 #include <wx/grid.h>
@@ -25,22 +27,40 @@
 
 
 class findit_pi;
+class TiXmlElement;
+
+// Sizes are given for 96 DPI; scale them to the display of the window.
+inline int FindItFromDIP(const wxWindow* w, int size)
+{
+#if wxCHECK_VERSION(3,1,0) && !defined(__OCPN__ANDROID__)
+    return w->FromDIP(size);
+#else
+    return size;
+#endif
+}
+
+inline int FindItToDIP(const wxWindow* w, int size)
+{
+#if wxCHECK_VERSION(3,1,0) && !defined(__OCPN__ANDROID__)
+    return w->ToDIP(size);
+#else
+    return size;
+#endif
+}
 
 class MainDialog : public FindItDialog
 {
 public:
-    enum FIELDS { BUY,PRIORITY,QUOTA,ACTUELL,TOBUY,UNIT,TEXT,LOC1,LOC2,LOC3,LOC4,LOC5,LOC6,REMARKS};
+    enum FIELDS { BUY,PRIORITY,QUOTA,ACTUELL,TOBUY,UNIT,TEXT,LOC1,LOC2,LOC3,LOC4,LOC5,LOC6,REMARKS,ITEM_COLUMNS};
 
     MainDialog( wxWindow *parent, findit_pi* p );
     virtual ~MainDialog();
-	
-	void applyGridColors(wxGrid* grid);
 
-    void reloadData();
+    // false if the data could not be saved
+    bool saveData();
     void setLogbookColumns(bool logbookReady);
-
-	int	 selGridRow;
-	int	 selGridCol;
+    void applyColors();
+    void applyOptions();
 
 protected:
     // protected event handlers
@@ -49,8 +69,6 @@ protected:
     virtual void OnCancelClick( wxCommandEvent& event );
     void OnInit( wxInitDialogEvent& event );
     void OnButtonClickMaterialAdd( wxCommandEvent& event );
-    void OnGridCellLeftClickMaterial( wxGridEvent& event );
-    void OnGridCellLeftClickFood( wxGridEvent& event );
     void onButtonClickAddLineLocations( wxCommandEvent& event );
     void OnButtonClickAddLineFood( wxCommandEvent& event );
     void OnButtonClickUnitsAddLine( wxCommandEvent& event );
@@ -58,53 +76,67 @@ protected:
     void OnTextFood( wxCommandEvent& event );
     void OnCharMaterial( wxKeyEvent& event );
     void OnCharFood( wxKeyEvent& event );
+    void OnCharLocations( wxKeyEvent& event );
+    void OnCharUnits( wxKeyEvent& event );
     void OnGridCellChangeUnits( wxGridEvent& event );
     void OnGridCellChangeLocations( wxGridEvent& event );
-    void onEditorShownLocations( wxGridEvent& event );
-    void onEditorShownUnits( wxGridEvent& event );
     void OnGridCellChangeMaterial( wxGridEvent& event );
     void OnGridCellChangeFood( wxGridEvent& event );
     void OnButtonClickBuyFood( wxCommandEvent& event );
     void OnButtonClickBuyMaterial( wxCommandEvent& event );
-    void OnCharLocations( wxKeyEvent& event );
-    void OnCharUnits( wxKeyEvent& event );
-    void OnGridCellLeftClickUnits( wxGridEvent& event );
-    void OnGridCellLeftClickLocations( wxGridEvent& event );
     void OnGridLabelLClickFood( wxGridEvent& event );
     void OnGridLabelLClickMaterial( wxGridEvent& event );
-	void OnGridSelectCellMaterial( wxGridEvent& event );
-	void OnGridSelectCellFood( wxGridEvent& event );
-
-    void saveData();
-    void loadData();
-
-    int addLineMaterial();
-    int addLineFood();
-    bool deleteGridRow(int key, wxGrid* grid);
-    void searchItem(wxGrid* grid, wxString str);
-    void sortGrid(wxGrid* grid, int col, bool ascending);
-    void renameMaterialAndFood(wxArrayString& location1, int column, wxString str);
-	void setEqualRowHeight(wxGrid* grid, int row);
+    void OnGridSelectCellMaterial( wxGridEvent& event );
+    void OnGridSelectCellFood( wxGridEvent& event );
 
 private:
-    wxArrayString location1,location2,location3,location4,location5,location6,unit,prioritystr;
-    int lastRowSelectedMaterial, lastRowSelectedFood, lastRowSelectedUnits, lastRowSelectedLocations;
-    int lastColSelectedMaterial, lastColSelectedFood, lastColSelectedUnits, lastColSelectedLocations;
-    wxString oldCellValue;
-    unsigned int searchStringCountMaterial, searchStringCountFood;
-    void resetRowHeight(wxGrid* grid);
+    // The material and the provisions list
+    struct ItemGrid
+    {
+        ItemGrid() : grid(NULL), search(NULL), lastRow(-1), sortCol(-1), ascending(true) {}
 
-    wxString			    pHome_Locn;
-    findit_pi*              pPlugin;
-    wxGridCellBoolEditor *boolEditor;
-    wxGridCellChoiceEditor* combo;
-    wxGridCellChoiceEditor* combo1;
-    wxGridCellChoiceEditor* combo2;
-    wxGridCellChoiceEditor* combo3;
-    wxGridCellChoiceEditor* combo4;
-    wxGridCellChoiceEditor* combo5;
-    wxGridCellChoiceEditor* comboUnit;
-    wxGridCellChoiceEditor* comboPriority;
+        wxGrid* grid;
+        wxTextCtrl* search;
+        int lastRow;                // row that is enlarged for its remarks
+        int sortCol;
+        bool ascending;
+        int width[ITEM_COLUMNS];    // for 96 DPI, also of the hidden columns
+    };
+
+    ItemGrid* getItems(wxGrid* grid);       // NULL for locations and units
+    void setupItemGrid(ItemGrid& items);
+    void setBuyEditor();
+    void updateChoices();
+    void commitEdits();
+
+    void labelClicked(ItemGrid& items, wxGridEvent& event);
+    void cellSelected(ItemGrid& items, wxGridEvent& event);
+    void sortGrid(wxGrid* grid, int col, bool ascending);
+    void filterRows(ItemGrid& items);
+
+    void addItem(ItemGrid& items);
+    void addName(wxGrid* grid);
+    void deleteLines(wxGrid* grid);
+    void renameInItems(int col, const wxString& oldName, const wxString& newName);
+
+    bool isBuy(wxGrid* grid, int row);
+    void setBuy(wxGrid* grid, int row, bool buy);
+    void setBalance(wxGrid* grid, int row, double balance);
+    void updateBalance(wxGrid* grid, int row, int col);
+    void sendToLogbook(wxGrid* grid, const wxString& category);
+
+    void loadData();
+    void readWidths(TiXmlElement* element, wxGrid* grid);
+    void readRows(TiXmlElement* element, wxGrid* grid);
+    std::string getData(bool columnWidths);
+    void keepDamagedFile(const wxString& file);
+
+    ItemGrid m_material, m_food;
+    std::string m_loadedData;       // to see if there are changes
+    bool m_canSave;
+
+    wxString pHome_Locn;
+    findit_pi* pPlugin;
 };
 
 WX_DECLARE_OBJARRAY(wxArrayString, myGridStringArray);//(,
@@ -151,6 +183,7 @@ private:
     // These only get used if you set your own labels, otherwise the
     // GetRow/ColLabelValue functions return wxGridTableBase defaults
     //
+    int               m_numCols;
     wxArrayString     m_rowLabels;
     wxArrayString     m_colLabels;
 

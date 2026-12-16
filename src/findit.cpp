@@ -18,27 +18,97 @@
 #include "findit_pi.h"
 #include "tinyxml.h"
 
+#include <algorithm>
+#include <string>
+#include <vector>
+
 #include <wx/tokenzr.h>
 #include <wx/stdpaths.h>
 #include <wx/dir.h>
 #include <wx/arrimpl.cpp>
 #include <wx/generic/gridctrl.h>
+#include <wx/ffile.h>
 #include <wx/filename.h>
 
 #include "wx/jsonval.h"
 #include "wx/jsonwriter.h"
-#include <wx/dcbuffer.h>
 
+// Column widths of the material and provisions lists, for 96 DPI
+static const int defaultWidth[MainDialog::ITEM_COLUMNS] =
+    { 40, 55, 50, 50, 60, 70, 200, 80, 80, 80, 80, 80, 80, 150 };
+
+// Column names in the data file are c0, c1, ...
+static std::string ColumnName(int col)
+{
+    return "c" + std::to_string(col);
+}
+
+// The data file is UTF-8, but older versions wrote the encoding of the system
+static wxString ReadText(const char* s)
+{
+    if(!s || !*s) return wxEmptyString;
+
+    wxString text = wxString::FromUTF8(s);
+    if(text.empty()) text = wxString(s, wxConvLocal);
+    if(text.empty()) text = wxString(s, wxConvISO8859_1);
+    return text;
+}
+
+// The number a text starts with, 0 if there is none
+static double Number(wxString s)
+{
+    s.Trim().Trim(false);
+    s.Replace(",", ".");
+
+    size_t n = 0;
+    bool point = false;
+    if(n < s.length() && (s[n] == '-' || s[n] == '+')) n++;
+    for(; n < s.length(); n++)
+    {
+        if(s[n] == '.' && !point) point = true;
+        else if(s[n] < '0' || s[n] > '9') break;
+    }
+
+    double value = 0;
+    if(!s.Left(n).ToCDouble(&value)) return 0;
+    return value;
+}
+
+static void SetColumn(wxGrid* grid, int col, wxGridCellEditor* editor, int align = wxALIGN_LEFT)
+{
+    wxGridCellAttr* attr = new wxGridCellAttr;
+    if(editor) attr->SetEditor(editor);
+    if(align != wxALIGN_LEFT) attr->SetAlignment(align, wxALIGN_CENTRE);
+    grid->SetColAttr(col, attr);
+}
+
+// The different names in a column of the locations or units list
+static wxArrayString GetNames(wxGrid* grid, int col)
+{
+    wxArrayString names;
+    names.Add(wxEmptyString);
+    for(int row = 0; row < grid->GetNumberRows(); row++)
+    {
+        wxString name = grid->GetCellValue(row, col);
+        if(names.Index(name) == wxNOT_FOUND) names.Add(name);
+    }
+    return names;
+}
 
 MainDialog::MainDialog(wxWindow* parent,findit_pi *p) : FindItDialog( parent )
 {
     pPlugin = p;
-	
-	m_gridMaterial->SetDefaultCellBackgroundColour(*wxWHITE);
-	m_gridMaterial->SetDefaultCellTextColour(*wxBLACK);
-	m_gridMaterial->SetLabelBackgroundColour(*wxWHITE);
-	m_gridMaterial->SetLabelTextColour(*wxBLACK);
-	m_gridMaterial->Refresh();
+    m_canSave = true;
+
+    m_material.grid = m_gridMaterial;
+    m_material.search = m_textCtrl1;
+    m_food.grid = m_gridFood;
+    m_food.search = m_textCtrl11;
+
+    m_buttonDeleteLineMaterial->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { deleteLines(m_gridMaterial); });
+    m_buttonDeleteLineFood->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { deleteLines(m_gridFood); });
+    m_buttonDeleteLineLocations->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { deleteLines(m_gridLocations); });
+    m_buttonDeleteLineUnits->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { deleteLines(m_gridUnits); });
 }
 
 MainDialog::~MainDialog()
@@ -48,62 +118,35 @@ MainDialog::~MainDialog()
 
 void MainDialog::OnCloseDialog(wxCloseEvent& event)
 {
-    saveData();
-    pPlugin->DeInit();
+    if(saveData() || !event.CanVeto())
+        pPlugin->CloseFindItWindow();
+    else
+        event.Veto();
 }
 
 void MainDialog::OnOKClick(wxCommandEvent& event)
 {
-    saveData();
-    pPlugin->DeInit();
+    if(saveData())
+        pPlugin->CloseFindItWindow();
 }
 
 void MainDialog::OnCancelClick(wxCommandEvent& event)
 {
-    pPlugin->DeInit();
+    // also called by the Esc key
+    commitEdits();
+    if(getData(false) != m_loadedData &&
+       wxMessageBox(_("Close without saving your changes?"), _("FindIt"),
+                    wxYES_NO | wxNO_DEFAULT | wxICON_QUESTION, this) != wxYES)
+        return;
+
+    pPlugin->CloseFindItWindow();
 }
 
 void MainDialog::OnInit( wxInitDialogEvent& event )
 {
-    searchStringCountMaterial = searchStringCountFood = 0;
-    lastRowSelectedMaterial   = lastRowSelectedFood   = 0;
-    lastColSelectedMaterial   = lastColSelectedFood   = 0;
-
-    myGridStringTable* material = new myGridStringTable(1,this->m_gridMaterial->GetNumberCols());
-    for(int i = 0; i < this->m_gridMaterial->GetNumberCols(); i++)
-        material->SetColLabelValue(i,this->m_gridMaterial->GetColLabelValue(i));
-    this->m_gridMaterial->SetTable(material,true);
-#ifdef __WXOSX__
-    this->m_gridMaterial->SetTabBehaviour(wxGrid::Tab_Wrap);
-#endif
-    this->m_gridMaterial->DeleteRows();
-
-    myGridStringTable* food = new myGridStringTable(1,this->m_gridFood->GetNumberCols());
-    for(int i = 0; i < this->m_gridFood->GetNumberCols(); i++)
-        food->SetColLabelValue(i,this->m_gridFood->GetColLabelValue(i));
-    this->m_gridFood->SetTable(food,true);
-#ifdef __WXOSX__
-    this->m_gridFood->SetTabBehaviour(wxGrid::Tab_Wrap);
-#endif
-    this->m_gridFood->DeleteRows();
-
-#ifndef __WXOSX__
-    unit.Add(_T(""));
-
-    location1.Add(wxEmptyString);
-    location2.Add(wxEmptyString);
-    location3.Add(wxEmptyString);
-    location4.Add(wxEmptyString);
-    location5.Add(wxEmptyString);
-    location6.Add(wxEmptyString);
-#endif
-
-    prioritystr.Add(_T("0"));
-    prioritystr.Add(_T("1"));
-    prioritystr.Add(_T("2"));
-    prioritystr.Add(_T("3"));
-    prioritystr.Add(_T("4"));
-    prioritystr.Add(_T("5"));
+    setupItemGrid(m_material);
+    setupItemGrid(m_food);
+    setBuyEditor();
 
     wxString s = wxFileName::GetPathSeparator();
 
@@ -135,18 +178,12 @@ void MainDialog::OnInit( wxInitDialogEvent& event )
 #endif
 
     if(!wxDir::Exists(pHome_Locn))
-        wxMkdir(pHome_Locn);
-
-    this->m_gridLocations->ClearGrid();
+        wxFileName::Mkdir(pHome_Locn, wxS_DIR_DEFAULT, wxPATH_MKDIR_FULL);
 
     loadData();
-	
-     // Added to fix black screen
-	applyGridColors(m_gridMaterial);
-	applyGridColors(m_gridFood);
-	applyGridColors(m_gridLocations);
-	applyGridColors(m_gridUnits);
-
+    updateChoices();
+    applyColors();
+    m_loadedData = getData(false);
 
     this->m_notebook1->SetSelection(0);
 #ifndef __WXOSX__
@@ -155,1140 +192,766 @@ void MainDialog::OnInit( wxInitDialogEvent& event )
     setLogbookColumns(pPlugin->isLogbookReady);
 }
 
+void MainDialog::setupItemGrid(ItemGrid& items)
+{
+    wxGrid* grid = items.grid;
+
+    myGridStringTable* table = new myGridStringTable(1,grid->GetNumberCols());
+    for(int i = 0; i < grid->GetNumberCols(); i++)
+        table->SetColLabelValue(i,grid->GetColLabelValue(i));
+    grid->SetTable(table,true);
+#ifdef __WXOSX__
+    grid->SetTabBehaviour(wxGrid::Tab_Wrap);
+#endif
+    grid->DeleteRows();
+
+    wxArrayString priorities;
+    for(int i = 0; i <= 5; i++)
+        priorities.Add(wxString::Format("%d", i));
+
+    SetColumn(grid, BUY, new wxGridCellBoolEditor, wxALIGN_CENTRE);
+    SetColumn(grid, PRIORITY, new wxGridCellChoiceEditor(priorities,true), wxALIGN_CENTRE);
+    SetColumn(grid, QUOTA, NULL, wxALIGN_RIGHT);
+    SetColumn(grid, ACTUELL, NULL, wxALIGN_RIGHT);
+    SetColumn(grid, TOBUY, NULL, wxALIGN_RIGHT);
+    SetColumn(grid, REMARKS, new wxGridCellAutoWrapStringEditor);
+
+    for(int col = 0; col < ITEM_COLUMNS; col++)
+    {
+        items.width[col] = defaultWidth[col];
+        grid->SetColSize(col, FindItFromDIP(this, defaultWidth[col]));
+    }
+}
+
+MainDialog::ItemGrid* MainDialog::getItems(wxGrid* grid)
+{
+    if(grid == m_gridMaterial) return &m_material;
+    if(grid == m_gridFood) return &m_food;
+    return NULL;
+}
+
+// The values of the check boxes in the Buy column
+void MainDialog::setBuyEditor()
+{
+    wxGridCellBoolEditor::UseStringValues(_("Yes"), pPlugin->buyNo ? wxString(_("No")) : wxString());
+}
+
+// The lists to choose a location or unit from
+void MainDialog::updateChoices()
+{
+    commitEdits();
+
+    ItemGrid* items[] = { &m_material, &m_food };
+    for(int i = 0; i < 2; i++)
+    {
+        SetColumn(items[i]->grid, UNIT, new wxGridCellChoiceEditor(GetNames(m_gridUnits,0),true));
+        for(int col = 0; col < m_gridLocations->GetNumberCols(); col++)
+            SetColumn(items[i]->grid, LOC1 + col, new wxGridCellChoiceEditor(GetNames(m_gridLocations,col),true));
+    }
+}
+
+// Store the value of a cell that is still being edited
+void MainDialog::commitEdits()
+{
+    wxGrid* grids[] = { m_gridMaterial, m_gridFood, m_gridLocations, m_gridUnits };
+    for(int i = 0; i < 4; i++)
+        if(grids[i]->IsCellEditControlEnabled())
+            grids[i]->DisableCellEditControl();
+}
+
 void MainDialog::setLogbookColumns(bool logbookReady)
 {
     m_buttonBuyItMaterial->Show(logbookReady);
     m_buttonBuyItFood->Show(logbookReady);
 
-    if(!logbookReady)
-    {
-        m_gridMaterial->SetColMinimalAcceptableWidth(0);
-        m_gridFood->SetColMinimalAcceptableWidth(0);
-
+    ItemGrid* items[] = { &m_material, &m_food };
+    for(int i = 0; i < 2; i++)
         for(int col = BUY; col < UNIT; col++)
         {
             if(col == ACTUELL) continue;
-            m_gridMaterial->SetColSize(col,0);
-            m_gridFood->SetColSize(col,0);
+
+            wxGrid* grid = items[i]->grid;
+            bool shown = grid->GetColSize(col) > 0;
+            if(shown && !logbookReady)
+            {
+                items[i]->width[col] = FindItToDIP(this, grid->GetColSize(col));
+                grid->SetColMinimalAcceptableWidth(0);
+                grid->SetColSize(col,0);
+            }
+            else if(!shown && logbookReady)
+                grid->SetColSize(col, FindItFromDIP(this, items[i]->width[col]));
         }
-    }
-    else if(m_gridMaterial->GetColSize(BUY) == 0)
+
+    m_panel1->Layout();
+    m_panel2->Layout();
+    this->Refresh();
+}
+
+void MainDialog::applyColors()
+{
+    // DimeWindow() leaves the cells of a grid without a background color in
+    // daylight, which is drawn in black
+    wxColour background = *wxWHITE, text = *wxBLACK;
+    if(pPlugin->isDarkScheme())
     {
-        for(int col = BUY; col < UNIT; col++)
-        {
-//			if(col == ACTUELL) continue;
-            m_gridMaterial->SetColSize(col,50);
-            m_gridFood->SetColSize(col,50);
-        }
+        GetGlobalColor("DILG1", &background);
+        GetGlobalColor("DILG3", &text);
     }
 
-    this->Refresh();
+    wxGrid* grids[] = { m_gridMaterial, m_gridFood, m_gridLocations, m_gridUnits };
+    for(int i = 0; i < 4; i++)
+    {
+        grids[i]->SetDefaultCellBackgroundColour(background);
+        grids[i]->SetDefaultCellTextColour(text);
+        grids[i]->SetLabelBackgroundColour(background);
+        grids[i]->SetLabelTextColour(text);
+        grids[i]->ForceRefresh();
+    }
 }
 
 void MainDialog::OnGridLabelLClickFood( wxGridEvent& event )
 {
-    int row, col;
-    row = event.GetRow();
-    col = event.GetCol();
-
-    this->m_gridFood->SetFocus();
-
-    if(row != -1 || (row == -1 && col == -1))
-    {
-        event.Skip();
-        return;
-    }
-    this->m_gridFood->SetGridCursor(0,col);
-
-    static bool ascending = true;
-    sortGrid(this->m_gridFood,col,ascending);
-    ascending = !ascending;
+    labelClicked(m_food, event);
 }
 
 void MainDialog::OnGridLabelLClickMaterial( wxGridEvent& event )
 {
-    int row, col;
-    row = event.GetRow();
-    col = event.GetCol();
+    labelClicked(m_material, event);
+}
 
-    this->m_gridMaterial->SetFocus();
+// A click on the label of a column sorts the list
+void MainDialog::labelClicked(ItemGrid& items, wxGridEvent& event)
+{
+    items.grid->SetFocus();
 
-    if(row != -1 || (row == -1 && col == -1))
+    int col = event.GetCol();
+    if(event.GetRow() != -1 || col == -1)
     {
         event.Skip();
         return;
     }
-    this->m_gridMaterial->SetGridCursor(0,col);
 
-    static bool ascending = true;
-    sortGrid(this->m_gridMaterial, col,ascending);
-    ascending = !ascending;
-}
+    commitEdits();
+    if(items.grid->GetNumberRows() < 2) return;
 
-void MainDialog::OnGridSelectCellMaterial( wxGridEvent& event )
-{
-	if(!this->IsShown()) return;
-	if(event.GetRow() < 0 || selGridRow < 0) return;
-
-	if(selGridRow != event.GetRow())
-		setEqualRowHeight(m_gridMaterial, selGridRow);
-
-	selGridCol = event.GetCol();
-	selGridRow = event.GetRow();
-//	previousColumn = event.GetCol();
-
-	if(selGridCol == MainDialog::REMARKS && m_gridMaterial->GetRowSize(selGridRow) < 120)
-	{
-		m_gridMaterial->SetRowSize(selGridRow,120);
-		m_gridMaterial->SetCellEditor(selGridRow,selGridCol,new wxGridCellAutoWrapStringEditor);
-	}
-	else if(m_gridMaterial->GetRowSize(selGridRow) == 120 && selGridCol != MainDialog::REMARKS)
-		setEqualRowHeight(m_gridMaterial, selGridRow);
-
-	m_gridMaterial->SetCellAlignment( selGridRow, selGridCol, wxALIGN_LEFT, wxALIGN_TOP );
-	m_gridMaterial->Refresh();
-	m_gridMaterial->MakeCellVisible(selGridRow,selGridCol);
-	event.Skip();
-}
-
-void MainDialog::OnGridSelectCellFood( wxGridEvent& event )
-{
-	if(!this->IsShown()) return;
-	if(event.GetRow() < 0 || selGridRow < 0) return;
-
-	if(selGridRow != event.GetRow())
-		setEqualRowHeight(m_gridFood, selGridRow);
-
-	selGridCol = event.GetCol();
-	selGridRow = event.GetRow();
-//	previousColumn = event.GetCol();
-
-	if(selGridCol == MainDialog::REMARKS && m_gridFood->GetRowSize(selGridRow) < 120)
-	{
-		m_gridFood->SetRowSize(selGridRow,120);
-		m_gridFood->SetCellEditor(selGridRow,selGridCol,new wxGridCellAutoWrapStringEditor);
-	}
-	else if(m_gridFood->GetRowSize(selGridRow) == 120 && selGridCol != MainDialog::REMARKS)
-		setEqualRowHeight(m_gridFood, selGridRow);
-
-	m_gridFood->SetCellAlignment( selGridRow, selGridCol, wxALIGN_LEFT, wxALIGN_TOP );
-	m_gridFood->Refresh();
-	m_gridFood->MakeCellVisible(selGridRow,selGridCol);
-	event.Skip();
-}
-
-void MainDialog::setEqualRowHeight(wxGrid* grid, int row)
-{
-	if(row < 0) return;
-
-	int max = 0, height;
-
-	int count = grid->GetNumberRows();
-	if(count <= 0) return;
-
-	grid->AutoSizeRow(row,false);	
-	height = grid->GetRowSize(row);
-
-	if( height > max)
-		max = height;
-
-	grid->SetRowSize(row,max);
+    items.ascending = (items.sortCol == col) ? !items.ascending : true;
+    items.sortCol = col;
+    sortGrid(items.grid, col, items.ascending);
+    filterRows(items);
+    items.grid->SetGridCursor(0,col);
 }
 
 void MainDialog::sortGrid(wxGrid* grid, int col, bool ascending)
 {
-    bool sort = false;
-    myGridStringTable* data = (myGridStringTable*)grid->GetTable();
+    myGridStringTable* table = (myGridStringTable*)grid->GetTable();
+    const bool numbers = col >= PRIORITY && col <= TOBUY;
 
-    wxGridStringArray arr = data->m_data;
-    if(arr.Count() < 2) return;
+    std::vector<wxArrayString> rows;
+    for(size_t i = 0; i < table->m_data.GetCount(); i++)
+        rows.push_back(table->m_data[i]);
 
-    wxGridStringArray temp;
-
-    temp .Add(arr[0]);
-    int i;
-    do
+    std::stable_sort(rows.begin(), rows.end(),
+                     [=](const wxArrayString& first, const wxArrayString& second)
     {
-        sort = false;
-        i = 0;
-        do
+        const wxString& a = ascending ? first[col] : second[col];
+        const wxString& b = ascending ? second[col] : first[col];
+        if(numbers)
         {
-            if(ascending)
-            {
-                if((arr[i][col] > arr[i+1][col]))
-                {
-                    temp[0] = arr[i];
-                    arr[i]  = arr[i+1];
-                    arr[i+1]  = temp[0];
-                    sort = true;
-                }
-            }
-            else
-            {
-                if((arr[i+1][col] > arr[i][col]))
-                {
-                    temp[0] = arr[i];
-                    arr[i]  = arr[i+1];
-                    arr[i+1]  = temp[0];
-                    sort = true;
-                }
-            }
-            i++;
+            double x = Number(a), y = Number(b);
+            if(x != y) return x < y;
+            return a.empty() && !b.empty();
         }
-        while(i < grid->GetNumberRows()-1);
-    }
-    while(sort);
-    data->m_data = arr;
+        return a.CmpNoCase(b) < 0;
+    });
+
+    for(size_t i = 0; i < rows.size(); i++)
+        table->m_data[i] = rows[i];
+
+    // the rows have moved, their heights have not
+    ItemGrid* items = getItems(grid);
+    if(items) items->lastRow = -1;
+    for(int row = 0; row < grid->GetNumberRows(); row++)
+        if(grid->IsRowShown(row) && grid->GetRowSize(row) != grid->GetDefaultRowSize())
+            grid->SetRowSize(row, grid->GetDefaultRowSize());
 
     grid->ForceRefresh();
 }
 
-void MainDialog::OnGridCellChangeMaterial( wxGridEvent& event )
+void MainDialog::OnGridSelectCellMaterial( wxGridEvent& event )
 {
-    int col = event.GetCol();
-    int row = event.GetRow();
-
-    if( col == QUOTA || col == ACTUELL)
-    {
-        if(this->m_gridMaterial->GetCellValue(row,ACTUELL) != wxEmptyString)
-        {
-            int quota = atoi(this->m_gridMaterial->GetCellValue(row,QUOTA).mb_str());
-            int act   = atoi(this->m_gridMaterial->GetCellValue(row,ACTUELL).mb_str());
-
-            if(act < quota)
-            {
-                this->m_gridMaterial->SetCellValue(row,BUY,_("Yes"));
-                this->m_gridMaterial->SetCellValue(row,TOBUY,wxString::Format(_T("%i"),quota-act));
-            }
-            else
-            {
-                if(!pPlugin->buyNo)
-                    this->m_gridMaterial->SetCellValue(row,BUY,_T(""));
-                else
-                    this->m_gridMaterial->SetCellValue(row,BUY,_("No"));
-
-                if(!pPlugin->toBuyZero)
-                    this->m_gridMaterial->SetCellValue(row,TOBUY,_T(""));
-                else
-                    this->m_gridMaterial->SetCellValue(row,TOBUY,_T("0"));
-            }
-        }
-    }
-
-    if(col == TOBUY)
-    {
-        if(wxAtoi(this->m_gridMaterial->GetCellValue(row,TOBUY)) > 0)
-            m_gridMaterial->SetCellValue(row,BUY,_("Yes"));
-
-        if(wxAtoi(this->m_gridMaterial->GetCellValue(row,TOBUY)) == 0 && pPlugin->buyNo == 1)
-            m_gridMaterial->SetCellValue(row,BUY,_("No"));
-        if(wxAtoi(this->m_gridMaterial->GetCellValue(row,TOBUY)) == 0 && pPlugin->buyNo == 0)
-            m_gridMaterial->SetCellValue(row,BUY,_T(""));
-    }
+    cellSelected(m_material, event);
 }
 
-void MainDialog::reloadData()
+void MainDialog::OnGridSelectCellFood( wxGridEvent& event )
 {
-    saveData();
+    cellSelected(m_food, event);
+}
 
-    if(this->m_gridMaterial->GetNumberRows())
-        this->m_gridMaterial->DeleteRows (0,this->m_gridMaterial->GetNumberRows());
-    if(this->m_gridFood->GetNumberRows())
-        this->m_gridFood->DeleteRows     (0,this->m_gridFood->GetNumberRows());
-    if(this->m_gridUnits->GetNumberRows())
-        this->m_gridUnits->DeleteRows    (0,this->m_gridUnits->GetNumberRows());
-    if(this->m_gridLocations->GetNumberRows())
-        this->m_gridLocations->DeleteRows(0,this->m_gridLocations->GetNumberRows());
-    location1.clear();
-    location2.clear();
-    location3.clear();
-    location4.clear();
-    location5.clear();
-    location6.clear();
-    unit.clear();
+// Gives the remarks room while they are selected
+void MainDialog::cellSelected(ItemGrid& items, wxGridEvent& event)
+{
+    event.Skip();
+    if(!this->IsShown()) return;
 
-    loadData();
-    this->Refresh();
+    wxGrid* grid = items.grid;
+    const int row = event.GetRow(), col = event.GetCol();
+    const int rows = grid->GetNumberRows();
+    if(row < 0 || row >= rows) return;
+
+    const int last = items.lastRow;
+    items.lastRow = -1;
+    if(last >= 0 && last < rows && grid->IsRowShown(last) && (last != row || col != REMARKS))
+        grid->AutoSizeRow(last,false);
+
+    if(col == REMARKS && grid->IsRowShown(row))
+    {
+        const int height = FindItFromDIP(this, 60);
+        if(grid->GetRowSize(row) < height)
+            grid->SetRowSize(row, height);
+        items.lastRow = row;
+    }
+    grid->MakeCellVisible(row,col);
+}
+
+void MainDialog::OnGridCellChangeMaterial( wxGridEvent& event )
+{
+    updateBalance(m_gridMaterial, event.GetRow(), event.GetCol());
 }
 
 void MainDialog::OnGridCellChangeFood( wxGridEvent& event )
 {
-    int col = event.GetCol();
-    int row = event.GetRow();
+    updateBalance(m_gridFood, event.GetRow(), event.GetCol());
+}
 
-    if( col == QUOTA || col == ACTUELL)
+bool MainDialog::isBuy(wxGrid* grid, int row)
+{
+    wxString value = grid->GetCellValue(row,BUY);
+    return value != wxEmptyString && value != _("No");
+}
+
+void MainDialog::setBuy(wxGrid* grid, int row, bool buy)
+{
+    wxString value;
+    if(buy) value = _("Yes");
+    else if(pPlugin->buyNo) value = _("No");
+    grid->SetCellValue(row, BUY, value);
+}
+
+void MainDialog::setBalance(wxGrid* grid, int row, double balance)
+{
+    wxString value;
+    if(balance > 0) value = wxString::FromCDouble(balance);
+    else if(pPlugin->toBuyZero) value = "0";
+    grid->SetCellValue(row, TOBUY, value);
+}
+
+void MainDialog::updateBalance(wxGrid* grid, int row, int col)
+{
+    if((col == QUOTA || col == ACTUELL) && grid->GetCellValue(row,ACTUELL) != wxEmptyString)
     {
-        if(this->m_gridFood->GetCellValue(row,ACTUELL) != wxEmptyString)
+        double balance = Number(grid->GetCellValue(row,QUOTA)) - Number(grid->GetCellValue(row,ACTUELL));
+        setBalance(grid, row, balance);
+        setBuy(grid, row, balance > 0);
+    }
+    else if(col == TOBUY)
+        setBuy(grid, row, Number(grid->GetCellValue(row,TOBUY)) > 0);
+}
+
+// Show "not to buy" and "nothing to buy" as chosen in the preferences
+void MainDialog::applyOptions()
+{
+    commitEdits();
+
+    ItemGrid* items[] = { &m_material, &m_food };
+    for(int i = 0; i < 2; i++)
+    {
+        wxGrid* grid = items[i]->grid;
+        for(int row = 0; row < grid->GetNumberRows(); row++)
         {
-            int quota = atoi(this->m_gridFood->GetCellValue(row,QUOTA).mb_str());
-            int act   = atoi(this->m_gridFood->GetCellValue(row,ACTUELL).mb_str());
-
-            if(act < quota)
-            {
-                this->m_gridFood->SetCellValue(row,BUY,_("Yes"));
-                this->m_gridFood->SetCellValue(row,TOBUY,wxString::Format(_T("%i"),quota-act));
-            }
-            else
-            {
-                if(!pPlugin->buyNo)
-                    this->m_gridFood->SetCellValue(row,BUY,_T(""));
-                else
-                    this->m_gridFood->SetCellValue(row,BUY,_("No"));
-
-                if(!pPlugin->toBuyZero)
-                    this->m_gridFood->SetCellValue(row,TOBUY,_T(""));
-                else
-                    this->m_gridFood->SetCellValue(row,TOBUY,_T("0"));
-            }
+            setBuy(grid, row, isBuy(grid,row));
+            wxString balance = grid->GetCellValue(row,TOBUY);
+            if(balance.empty() || balance == "0")
+                setBalance(grid, row, 0);
         }
+        grid->ForceRefresh();
     }
-
-    if(col == TOBUY)
-    {
-        if(wxAtoi(this->m_gridFood->GetCellValue(row,TOBUY)) > 0)
-            m_gridFood->SetCellValue(row,BUY,_("Yes"));
-
-        if(wxAtoi(this->m_gridFood->GetCellValue(row,TOBUY)) == 0 && pPlugin->buyNo == 1)
-            m_gridFood->SetCellValue(row,BUY,_("No"));
-        if(wxAtoi(this->m_gridFood->GetCellValue(row,TOBUY)) == 0 && pPlugin->buyNo == 0)
-            m_gridFood->SetCellValue(row,BUY,_T(""));
-    }
+    setBuyEditor();
 }
 
 void MainDialog::OnButtonClickBuyFood( wxCommandEvent& event )
 {
-    wxJSONValue v;
-    long val, tobuy;
-    bool write = false;
-    int ind = 0;
-
-    for(int i = 0; i < this->m_gridFood->GetNumberRows(); i++)
-    {
-        if(this->m_gridFood->GetCellValue(i,BUY) != wxEmptyString && this->m_gridFood->GetCellValue(i,BUY) != _("No"))
-        {
-            this->m_gridFood->GetCellValue(i,PRIORITY).ToLong(&val);
-            v[ind][_T("Priority")] = (int) val;
-            v[ind][_T("Category")] = _("Provisions");
-            v[ind][_T("PluginName")] = _T("FindIt");
-            this->m_gridFood->GetCellValue(i,TOBUY).ToLong(&tobuy);
-            v[ind][_T("Amount")] = tobuy;
-            v[ind][_T("Unit")] = this->m_gridFood->GetCellValue(i,UNIT);
-            v[ind++][_T("Text")] = this->m_gridFood->GetCellValue(i,TEXT);
-            write = true;
-
-            //	this->m_gridFood->SetCellValue(i,BUY,_T(""));
-        }
-    }
-
-    if(write)
-    {
-        wxJSONWriter w;
-        wxString out;
-        w.Write(v, out);
-
-        SendPluginMessage(wxString(_T("LOGBOOK_BUYPARTS_ADDLINE_REQUEST")),out);
-    }
+    sendToLogbook(m_gridFood, _("Provisions"));
 }
 
 void MainDialog::OnButtonClickBuyMaterial( wxCommandEvent& event )
 {
-    wxJSONValue v = NULL;
-    long val, tobuy;
-    bool write = false;
+    sendToLogbook(m_gridMaterial, _("Material"));
+}
+
+void MainDialog::sendToLogbook(wxGrid* grid, const wxString& category)
+{
+    commitEdits();
+
+    wxJSONValue v;
     int ind = 0;
 
-    for(int i = 0; i < this->m_gridMaterial->GetNumberRows(); i++)
+    for(int i = 0; i < grid->GetNumberRows(); i++)
     {
-        if(this->m_gridMaterial->GetCellValue(i,BUY) != wxEmptyString && this->m_gridMaterial->GetCellValue(i,BUY) != _("No"))
-        {
-            this->m_gridMaterial->GetCellValue(i,PRIORITY).ToLong(&val);
-            v[ind][_T("Priority")] = (int) val;
-            v[ind][_T("Category")] = _("Material");
-            v[ind][_T("PluginName")] = _T("FindIt");
-            this->m_gridMaterial->GetCellValue(i,TOBUY).ToLong(&tobuy);
-            v[ind][_T("Amount")] = tobuy;
-            v[ind][_T("Unit")] = this->m_gridMaterial->GetCellValue(i,UNIT);
-            v[ind++][_T("Text")] = this->m_gridMaterial->GetCellValue(i,TEXT);
-            write = true;
+        if(!isBuy(grid,i)) continue;
 
-//			if(pPlugin->buyNo)
-//				this->m_gridMaterial->SetCellValue(i,BUY,_T(""));
-        }
+        v[ind][_T("Priority")] = (int) Number(grid->GetCellValue(i,PRIORITY));
+        v[ind][_T("Category")] = category;
+        v[ind][_T("PluginName")] = _T("FindIt");
+        v[ind][_T("Amount")] = (int) ceil(Number(grid->GetCellValue(i,TOBUY)));  // the logbook has no fractions
+        v[ind][_T("Unit")] = grid->GetCellValue(i,UNIT);
+        v[ind++][_T("Text")] = grid->GetCellValue(i,TEXT);
     }
 
-    if(write)
+    if(ind > 0)
     {
         wxJSONWriter w;
         wxString out;
         w.Write(v, out);
+
         SendPluginMessage(wxString(_T("LOGBOOK_BUYPARTS_ADDLINE_REQUEST")),out);
     }
 }
 
 void MainDialog::OnButtonClickMaterialAdd( wxCommandEvent& event )
 {
-    lastRowSelectedMaterial = addLineMaterial();
-    lastColSelectedMaterial = PRIORITY;
-
-    if(pPlugin->lastRowDefault == 1)
-        this->m_gridMaterial->SetCellValue(lastRowSelectedMaterial,BUY,_("No"));
-
-    if(lastRowSelectedMaterial != 0 && pPlugin->lastRowDefault == 0)
-    {
-        this->m_gridMaterial->SetCellValue(lastRowSelectedMaterial,BUY,this->m_gridMaterial->GetCellValue(lastRowSelectedMaterial-1,BUY));
-        this->m_gridMaterial->SetCellValue(lastRowSelectedMaterial,PRIORITY,this->m_gridMaterial->GetCellValue(lastRowSelectedMaterial-1,PRIORITY));
-        this->m_gridMaterial->SetCellValue(lastRowSelectedMaterial,QUOTA,this->m_gridMaterial->GetCellValue(lastRowSelectedMaterial-1,QUOTA));
-        this->m_gridMaterial->SetCellValue(lastRowSelectedMaterial,ACTUELL,this->m_gridMaterial->GetCellValue(lastRowSelectedMaterial-1,ACTUELL));
-        this->m_gridMaterial->SetCellValue(lastRowSelectedMaterial,TOBUY,this->m_gridMaterial->GetCellValue(lastRowSelectedMaterial-1,TOBUY));
-        this->m_gridMaterial->SetCellValue(lastRowSelectedMaterial,UNIT,this->m_gridMaterial->GetCellValue(lastRowSelectedMaterial-1,UNIT));
-        this->m_gridMaterial->SetCellValue(lastRowSelectedMaterial,LOC1,this->m_gridMaterial->GetCellValue(lastRowSelectedMaterial-1,LOC1));
-        this->m_gridMaterial->SetCellValue(lastRowSelectedMaterial,LOC2,this->m_gridMaterial->GetCellValue(lastRowSelectedMaterial-1,LOC2));
-        this->m_gridMaterial->SetCellValue(lastRowSelectedMaterial,LOC3,this->m_gridMaterial->GetCellValue(lastRowSelectedMaterial-1,LOC3));
-        this->m_gridMaterial->SetCellValue(lastRowSelectedMaterial,LOC4,this->m_gridMaterial->GetCellValue(lastRowSelectedMaterial-1,LOC4));
-        this->m_gridMaterial->SetCellValue(lastRowSelectedMaterial,LOC5,this->m_gridMaterial->GetCellValue(lastRowSelectedMaterial-1,LOC5));
-        this->m_gridMaterial->SetCellValue(lastRowSelectedMaterial,LOC6,this->m_gridMaterial->GetCellValue(lastRowSelectedMaterial-1,LOC6));
-    }
-
-    this->m_gridMaterial->SetFocus();
-    this->m_gridMaterial->MakeCellVisible(lastRowSelectedMaterial,PRIORITY);
-    this->m_gridMaterial->SetGridCursor(lastRowSelectedMaterial,PRIORITY);
+    addItem(m_material);
 }
 
 void MainDialog::OnButtonClickAddLineFood( wxCommandEvent& event )
 {
-    lastRowSelectedFood = addLineFood();
-    lastColSelectedFood = PRIORITY;
+    addItem(m_food);
+}
 
-    if(pPlugin->lastRowDefault == 1)
-        this->m_gridFood->SetCellValue(lastRowSelectedFood,BUY,_("No"));
+void MainDialog::addItem(ItemGrid& items)
+{
+    commitEdits();
 
-    if(lastRowSelectedFood != 0 && pPlugin->lastRowDefault == 0)
+    // the new row does not match what is searched for
+    if(!items.search->IsEmpty())
     {
-        this->m_gridFood->SetCellValue(lastRowSelectedFood,BUY,this->m_gridFood->GetCellValue(lastRowSelectedFood-1,BUY));
-        this->m_gridFood->SetCellValue(lastRowSelectedFood,PRIORITY,this->m_gridFood->GetCellValue(lastRowSelectedFood-1,PRIORITY));
-        this->m_gridFood->SetCellValue(lastRowSelectedFood,QUOTA,this->m_gridFood->GetCellValue(lastRowSelectedFood-1,QUOTA));
-        this->m_gridFood->SetCellValue(lastRowSelectedFood,ACTUELL,this->m_gridFood->GetCellValue(lastRowSelectedFood-1,ACTUELL));
-        this->m_gridFood->SetCellValue(lastRowSelectedFood,TOBUY,this->m_gridFood->GetCellValue(lastRowSelectedFood-1,TOBUY));
-        this->m_gridFood->SetCellValue(lastRowSelectedFood,UNIT,this->m_gridFood->GetCellValue(lastRowSelectedFood-1,UNIT));
-        this->m_gridFood->SetCellValue(lastRowSelectedFood,LOC1,this->m_gridFood->GetCellValue(lastRowSelectedFood-1,LOC1));
-        this->m_gridFood->SetCellValue(lastRowSelectedFood,LOC2,this->m_gridFood->GetCellValue(lastRowSelectedFood-1,LOC2));
-        this->m_gridFood->SetCellValue(lastRowSelectedFood,LOC3,this->m_gridFood->GetCellValue(lastRowSelectedFood-1,LOC3));
-        this->m_gridFood->SetCellValue(lastRowSelectedFood,LOC4,this->m_gridFood->GetCellValue(lastRowSelectedFood-1,LOC4));
-        this->m_gridFood->SetCellValue(lastRowSelectedFood,LOC5,this->m_gridFood->GetCellValue(lastRowSelectedFood-1,LOC5));
-        this->m_gridFood->SetCellValue(lastRowSelectedFood,LOC6,this->m_gridFood->GetCellValue(lastRowSelectedFood-1,LOC6));
+        items.search->ChangeValue(wxEmptyString);
+        filterRows(items);
     }
 
-    this->m_gridFood->SetFocus();
-    this->m_gridFood->MakeCellVisible(lastRowSelectedFood,PRIORITY);
-    this->m_gridFood->SetGridCursor(lastRowSelectedFood,PRIORITY);
+    wxGrid* grid = items.grid;
+    grid->AppendRows();
+    const int row = grid->GetNumberRows() - 1;
+
+    if(row > 0 && pPlugin->lastRowDefault == 0)
+    {
+        for(int col = BUY; col <= LOC6; col++)
+            if(col != TEXT)
+                grid->SetCellValue(row,col,grid->GetCellValue(row-1,col));
+    }
+    else
+        setBuy(grid, row, false);
+
+    // the first column that is visible: some are hidden without a logbook
+    const int col = grid->GetColSize(PRIORITY) > 0 ? PRIORITY : ACTUELL;
+    grid->SetFocus();
+    grid->SetGridCursor(row,col);
+    grid->MakeCellVisible(row,col);
 }
 
-void MainDialog::OnGridCellLeftClickMaterial( wxGridEvent& event )
+void MainDialog::addName(wxGrid* grid)
 {
-    this->lastRowSelectedMaterial = event.GetRow();
-    this->lastColSelectedMaterial = event.GetCol();
-    event.Skip();
+    commitEdits();
+    grid->AppendRows();
+    const int row = grid->GetNumberRows() - 1;
+    grid->SetFocus();
+    grid->SetGridCursor(row,0);
+    grid->MakeCellVisible(row,0);
 }
-
-void MainDialog::OnGridCellLeftClickFood( wxGridEvent& event )
-{
-    this->lastRowSelectedFood = event.GetRow();
-    this->lastColSelectedFood = event.GetCol();
-    event.Skip();
-}
-
 
 void MainDialog::onButtonClickAddLineLocations( wxCommandEvent& event )
 {
-    this->m_gridLocations->AppendRows();
-    lastRowSelectedLocations = m_gridLocations->GetNumberRows()-1;
-    lastColSelectedLocations = 0;
-    this->m_gridLocations->SetFocus();
-    this->m_gridLocations->MakeCellVisible(lastRowSelectedLocations,0);
-    this->m_gridLocations->SetGridCursor(lastRowSelectedLocations,0);
+    addName(m_gridLocations);
 }
 
 void MainDialog::OnButtonClickUnitsAddLine( wxCommandEvent& event )
 {
-    this->m_gridUnits->AppendRows();
-    lastRowSelectedUnits = m_gridUnits->GetNumberRows()-1;
-    lastColSelectedUnits = 0;
-    this->m_gridUnits->SetFocus();
-    this->m_gridUnits->MakeCellVisible(lastRowSelectedUnits,0);
-    this->m_gridUnits->SetGridCursor(lastRowSelectedUnits,0);
+    addName(m_gridUnits);
 }
 
 void MainDialog::OnCharMaterial( wxKeyEvent& event )
 {
-    if(!deleteGridRow(event.GetKeyCode(),m_gridMaterial))
-        event.Skip();
+    if(event.GetKeyCode() == WXK_DELETE) deleteLines(m_gridMaterial);
+    else event.Skip();
 }
 
 void MainDialog::OnCharFood( wxKeyEvent& event )
 {
-    if(!deleteGridRow(event.GetKeyCode(),m_gridFood))
-        event.Skip();
+    if(event.GetKeyCode() == WXK_DELETE) deleteLines(m_gridFood);
+    else event.Skip();
 }
 
 void MainDialog::OnCharLocations( wxKeyEvent& event )
 {
-    if(!deleteGridRow(event.GetKeyCode(),m_gridLocations))
-        event.Skip();
+    if(event.GetKeyCode() == WXK_DELETE) deleteLines(m_gridLocations);
+    else event.Skip();
 }
 
 void MainDialog::OnCharUnits( wxKeyEvent& event )
 {
-    if(!deleteGridRow(event.GetKeyCode(),m_gridUnits))
-        event.Skip();
+    if(event.GetKeyCode() == WXK_DELETE) deleteLines(m_gridUnits);
+    else event.Skip();
 }
 
-void MainDialog::OnGridCellLeftClickUnits( wxGridEvent& event )
+// Delete the selected rows, or else the row of the cursor
+void MainDialog::deleteLines(wxGrid* grid)
 {
-    lastRowSelectedUnits = event.GetRow();
-    lastColSelectedUnits = event.GetCol();
-    event.Skip();
-}
+    commitEdits();
 
-void MainDialog::OnGridCellLeftClickLocations( wxGridEvent& event )
-{
-    lastRowSelectedLocations = event.GetRow();
-    lastColSelectedLocations = event.GetCol();
-    event.Skip();
-}
+    std::vector<int> rows;
+    const wxArrayInt selected = grid->GetSelectedRows();
+    for(size_t i = 0; i < selected.GetCount(); i++)
+        rows.push_back(selected[i]);
+    if(rows.empty())
+        rows.push_back(grid->GetGridCursorRow());
 
-bool MainDialog::deleteGridRow(int key, wxGrid* grid)
-{
-    if(key != WXK_DELETE) return false;
-
-    int* lastRow = 0;
-    int col;
-
-    if(grid == this->m_gridMaterial)
+    // never a row that a search has hidden
+    rows.erase(std::remove_if(rows.begin(), rows.end(), [grid](int row)
     {
-        lastRow = &lastRowSelectedMaterial;
-        col = lastColSelectedMaterial;
-    }
-    else if(grid == this->m_gridFood)
-    {
-        lastRow = &lastRowSelectedFood;
-        col = lastColSelectedFood;
-    }
-    else if(grid == this->m_gridUnits)
-    {
-        lastRow = &lastRowSelectedUnits;
-        col = 0;
-    }
-    else if(grid == this->m_gridLocations)
-    {
-        lastRow = &lastRowSelectedLocations;
-        col = lastColSelectedLocations;
-    }
+        return row < 0 || row >= grid->GetNumberRows() || !grid->IsRowShown(row);
+    }), rows.end());
+    if(rows.empty()) return;
+    std::sort(rows.begin(), rows.end());
 
-    if( grid->GetNumberRows() > 0 && *lastRow > 0)
+    wxString question;
+    if(rows.size() > 1)
+        question = wxString::Format(_("Delete the %d selected lines?"), (int)rows.size());
+    else
     {
-        grid->DeleteRows(*lastRow);
-
-        if(*lastRow == grid->GetNumberRows())
-            *lastRow = (*lastRow)-1;
-
-        grid->SetGridCursor(*lastRow,col);
-        return true;
+        wxString name;
+        if(getItems(grid)) name = grid->GetCellValue(rows[0],TEXT);
+        for(int col = 0; col < grid->GetNumberCols() && name.empty(); col++)
+            name = grid->GetCellValue(rows[0],col);
+        if(!name.empty())
+            question = wxString::Format(_("Delete the line \"%s\"?"), name);
     }
-    return false;
+    if(!question.empty() &&
+       wxMessageBox(question, _("FindIt"), wxYES_NO | wxNO_DEFAULT | wxICON_QUESTION, this) != wxYES)
+        return;
+
+    ItemGrid* items = getItems(grid);
+    if(items) items->lastRow = -1;
+
+    const int col = wxMax(grid->GetGridCursorCol(), 0);
+    for(size_t i = rows.size(); i-- > 0; )
+        grid->DeleteRows(rows[i]);
+
+    grid->ClearSelection();
+    if(grid->GetNumberRows() > 0)
+        grid->SetGridCursor(wxMin(rows[0], grid->GetNumberRows() - 1),col);
+    grid->SetFocus();
+
+    if(!items) updateChoices();
 }
 
 void MainDialog::OnGridCellChangeUnits( wxGridEvent& event )
 {
-    wxString str = this->m_gridUnits->GetCellValue(event.GetRow(),event.GetCol());
-
-    renameMaterialAndFood(unit,0, str);
+    renameInItems(UNIT, event.GetString(), m_gridUnits->GetCellValue(event.GetRow(),event.GetCol()));
 }
 
 void MainDialog::OnGridCellChangeLocations( wxGridEvent& event )
 {
-    int i = event.GetCol();
-    wxString str = this->m_gridLocations->GetCellValue(event.GetRow(),event.GetCol());
-
-    switch(i)
-    {
-    case 0:
-        renameMaterialAndFood(location1,0, str);
-        break;
-    case 1:
-        renameMaterialAndFood(location2,1, str);
-        break;
-    case 2:
-        renameMaterialAndFood(location3,2, str);
-        break;
-    case 3:
-        renameMaterialAndFood(location4,3, str);
-        break;
-    case 4:
-        renameMaterialAndFood(location5,4, str);
-        break;
-    case 5:
-        renameMaterialAndFood(location6,5, str);
-        break;
-    }
+    renameInItems(LOC1 + event.GetCol(), event.GetString(),
+                  m_gridLocations->GetCellValue(event.GetRow(),event.GetCol()));
 }
 
-void MainDialog::renameMaterialAndFood(wxArrayString& arr, int col, wxString str)
+// A location or unit has got another name: change it in the items that use it
+void MainDialog::renameInItems(int col, const wxString& oldName, const wxString& newName)
 {
-    arr.Clear();
-    if(arr != this->unit)
+    if(!oldName.empty() && !newName.empty())
     {
-        for(int i = 0; i < this->m_gridLocations->GetNumberRows(); i++)
-            if(this->m_gridLocations->GetCellValue(i,col) != wxEmptyString)
-                arr.Add(this->m_gridLocations->GetCellValue(i,col));
-        arr.Add(_T(""));
-    }
-    else
-    {
-        for(int i = 0; i < this->m_gridUnits->GetNumberRows(); i++)
-            if(this->m_gridUnits->GetCellValue(i,0) != wxEmptyString)
-                arr.Add(this->m_gridUnits->GetCellValue(i,0));
-        col = UNIT-LOC1;
+        ItemGrid* items[] = { &m_material, &m_food };
+        for(int i = 0; i < 2; i++)
+            for(int row = 0; row < items[i]->grid->GetNumberRows(); row++)
+                if(items[i]->grid->GetCellValue(row,col) == oldName)
+                    items[i]->grid->SetCellValue(row,col,newName);
     }
 
-    for(int i = 0; i < this->m_gridMaterial->GetNumberRows(); i++)
-    {
-        if(this->m_gridMaterial->GetCellValue(i,col+LOC1) == oldCellValue)
-            this->m_gridMaterial->SetCellValue(i,col+LOC1,str);
-
-        this->m_gridMaterial->SetCellEditor(i,col+LOC1,new wxGridCellChoiceEditor(arr,true));
-    }
-
-    for(int i = 0; i < this->m_gridFood->GetNumberRows(); i++)
-    {
-        if(this->m_gridFood->GetCellValue(i,col+LOC1) == oldCellValue)
-            this->m_gridFood->SetCellValue(i,col+LOC1,str);
-
-        this->m_gridFood->SetCellEditor(i,col+LOC1,new wxGridCellChoiceEditor(arr,true));
-    }
-
-    this->Refresh();
-}
-
-void MainDialog::onEditorShownUnits( wxGridEvent& event )
-{
-    this->oldCellValue = this->m_gridUnits->GetCellValue(event.GetRow(),event.GetCol());
-}
-
-void MainDialog::onEditorShownLocations( wxGridEvent& event )
-{
-    this->oldCellValue = this->m_gridLocations->GetCellValue(event.GetRow(),event.GetCol());
+    // not now: the grid is still closing the editor
+    CallAfter(&MainDialog::updateChoices);
 }
 
 void MainDialog::OnTextMaterial( wxCommandEvent& event )
 {
-    if(searchStringCountMaterial > event.GetString().size())
-        resetRowHeight(m_gridMaterial);
-    searchItem(m_gridMaterial,event.GetString());
-    searchStringCountMaterial = event.GetString().size();
+    filterRows(m_material);
 }
+
 void MainDialog::OnTextFood( wxCommandEvent& event )
 {
-    if(searchStringCountFood > event.GetString().size())
-        resetRowHeight(m_gridFood);
-    searchItem(m_gridFood,event.GetString());
-    searchStringCountFood = event.GetString().size();
+    filterRows(m_food);
 }
 
-void MainDialog::searchItem(wxGrid* grid, wxString str)
+// Show the rows that contain every word of the search text
+void MainDialog::filterRows(ItemGrid& items)
 {
-    wxString str1 = str.MakeUpper();
-    int rows = grid->GetNumberRows();
+    commitEdits();
 
-    for(int i = 0; i < rows; i++)
+    wxGrid* grid = items.grid;
+    const wxArrayString words = wxStringTokenize(items.search->GetValue().Upper());
+
+    grid->BeginBatch();
+    for(int row = 0; row < grid->GetNumberRows(); row++)
     {
-        wxString s = grid->GetCellValue(i,TEXT).MakeUpper();
-        wxStringTokenizer tkz(str1,_T(" "));
-
-//      int c = tkz.CountTokens();
-        while(tkz.HasMoreTokens())
+        bool found = true;
+        if(!words.empty())
         {
-            wxString t = tkz.GetNextToken();
-            if(!s.Contains(t))
-            {
-                grid->SetRowMinimalAcceptableHeight(0);
-                grid->SetRowMinimalHeight(i,0);
-                grid->SetRowSize(i,0);
-                break;
-            }
+            const wxString text = grid->GetCellValue(row,TEXT).Upper();
+            for(size_t i = 0; i < words.GetCount() && found; i++)
+                found = text.Contains(words[i]);
+        }
+
+        if(found == grid->IsRowShown(row)) continue;
+        if(found)
+            grid->SetRowSize(row, grid->GetDefaultRowSize());
+        else
+        {
+            grid->SetRowMinimalAcceptableHeight(0);
+            grid->SetRowSize(row, 0);
         }
     }
-    grid->Refresh();
+    grid->EndBatch();
 }
 
-void MainDialog::resetRowHeight(wxGrid* grid)
+static void AddComment(TiXmlElement* root, const char* text)
 {
-    for(int i = 0; i < grid->GetNumberRows(); i++)
-        grid->SetRowSize(i,20);
+    TiXmlComment* comment = new TiXmlComment();
+    comment->SetValue(text);
+    root->LinkEndChild(comment);
 }
 
-int MainDialog::addLineFood()
+static TiXmlElement* AddElement(TiXmlElement* parent, const char* name)
 {
-    combo  = new wxGridCellChoiceEditor(location1,true);
-    combo1 = new wxGridCellChoiceEditor(location2,true);
-    combo2 = new wxGridCellChoiceEditor(location3,true);
-    combo3 = new wxGridCellChoiceEditor(location4,true);
-    combo4 = new wxGridCellChoiceEditor(location5,true);
-    combo5 = new wxGridCellChoiceEditor(location6,true);
-    comboUnit = new wxGridCellChoiceEditor(unit,true);
-    comboPriority = new wxGridCellChoiceEditor(prioritystr,true);
-
-    boolEditor = new wxGridCellBoolEditor();
-    if(!pPlugin->buyNo)
-        boolEditor->UseStringValues(_("Yes"));
-    else
-        boolEditor->UseStringValues(_("Yes"),_("No"));
-
-    int lastRow = this->m_gridFood->GetNumberRows();
-    this->m_gridFood->AppendRows();
-	
-	// Fix Black area
-	applyGridColors(m_gridFood);
-
-    this->m_gridFood->SetCellEditor(lastRow,BUY,boolEditor);
-    this->m_gridFood->SetCellEditor(lastRow,PRIORITY,comboPriority);
-    this->m_gridFood->SetCellEditor(lastRow,UNIT,comboUnit);
-    this->m_gridFood->SetCellEditor(lastRow,LOC1,combo);
-    this->m_gridFood->SetCellEditor(lastRow,LOC2,combo1);
-    this->m_gridFood->SetCellEditor(lastRow,LOC3,combo2);
-    this->m_gridFood->SetCellEditor(lastRow,LOC4,combo3);
-    this->m_gridFood->SetCellEditor(lastRow,LOC5,combo4);
-    this->m_gridFood->SetCellEditor(lastRow,LOC6,combo5);
-
-    lastRow = this->m_gridFood->GetNumberRows()-1;
-
-    this->m_gridFood->SetCellAlignment(lastRow,BUY,wxALIGN_CENTER,wxALIGN_CENTER);
-    this->m_gridFood->SetCellAlignment(lastRow,PRIORITY,wxALIGN_CENTER,wxALIGN_CENTER);
-    this->m_gridFood->SetCellAlignment(lastRow,QUOTA,wxALIGN_RIGHT,wxALIGN_RIGHT);
-    this->m_gridFood->SetCellAlignment(lastRow,ACTUELL,wxALIGN_RIGHT,wxALIGN_RIGHT);
-    this->m_gridFood->SetCellAlignment(lastRow,TOBUY,wxALIGN_RIGHT,wxALIGN_RIGHT);
-
-    return lastRow;
+    TiXmlElement* element = new TiXmlElement(name);
+    parent->LinkEndChild(element);
+    return element;
 }
 
-int MainDialog::addLineMaterial()
+// The contents of the data file
+std::string MainDialog::getData(bool columnWidths)
 {
-    combo  = new wxGridCellChoiceEditor(location1,1);
-    combo1 = new wxGridCellChoiceEditor(location2,1);
-    combo2 = new wxGridCellChoiceEditor(location3,1);
-    combo3 = new wxGridCellChoiceEditor(location4,1);
-    combo4 = new wxGridCellChoiceEditor(location5,1);
-    combo5 = new wxGridCellChoiceEditor(location6,1);
-    comboUnit = new wxGridCellChoiceEditor(unit,1);
-    boolEditor = new wxGridCellBoolEditor();
-    comboPriority = new wxGridCellChoiceEditor(prioritystr,1);
-
-    if(!pPlugin->buyNo)
-        boolEditor->UseStringValues(_("Yes"));
-    else
-        boolEditor->UseStringValues(_("Yes"),_("No"));
-
-    int lastRow = this->m_gridMaterial->GetNumberRows();
-    this->m_gridMaterial->AppendRows();
-
-	// FIX: apply colors to the new row
-	applyGridColors(m_gridMaterial);
-
-    this->m_gridMaterial->SetCellEditor(lastRow,BUY,boolEditor);
-    this->m_gridMaterial->SetCellEditor(lastRow,PRIORITY,comboPriority);
-    this->m_gridMaterial->SetCellEditor(lastRow,UNIT,comboUnit);
-    this->m_gridMaterial->SetCellEditor(lastRow,LOC1,combo);
-    this->m_gridMaterial->SetCellEditor(lastRow,LOC2,combo1);
-    this->m_gridMaterial->SetCellEditor(lastRow,LOC3,combo2);
-    this->m_gridMaterial->SetCellEditor(lastRow,LOC4,combo3);
-    this->m_gridMaterial->SetCellEditor(lastRow,LOC5,combo4);
-    this->m_gridMaterial->SetCellEditor(lastRow,LOC6,combo5);
-
-    lastRow = this->m_gridMaterial->GetNumberRows()-1;
-
-    this->m_gridMaterial->SetCellAlignment(lastRow,BUY,wxALIGN_CENTER,wxALIGN_CENTER);
-    this->m_gridMaterial->SetCellAlignment(lastRow,PRIORITY,wxALIGN_CENTER,wxALIGN_CENTER);
-    this->m_gridMaterial->SetCellAlignment(lastRow,QUOTA,wxALIGN_RIGHT,wxALIGN_RIGHT);
-    this->m_gridMaterial->SetCellAlignment(lastRow,ACTUELL,wxALIGN_RIGHT,wxALIGN_RIGHT);
-    this->m_gridMaterial->SetCellAlignment(lastRow,TOBUY,wxALIGN_RIGHT,wxALIGN_RIGHT);
-
-    return lastRow;
-}
-
-void MainDialog::saveData()
-{
-    this->m_buttonaddLineMaterial->SetFocus();
     TiXmlDocument doc;
-    TiXmlComment * comment;
-    const char* s;
-    TiXmlDeclaration* decl = new TiXmlDeclaration( "1.0", "UTF-8", "" );
-    doc.LinkEndChild( decl );
+    doc.LinkEndChild( new TiXmlDeclaration( "1.0", "UTF-8", "" ) );
 
     TiXmlElement * root = new TiXmlElement("FindItData");
     doc.LinkEndChild( root );
 
-////////// Locations ///////////
-    comment = new TiXmlComment();
-    s= " Locations-Grid ";
-    comment->SetValue(s);
-    root->LinkEndChild( comment );
-
-    TiXmlElement * node = new TiXmlElement( "LocationsColumnWidth" );
-    root->LinkEndChild( node );
-
-    TiXmlElement * node1 = new TiXmlElement( "Locations" );
-    node->LinkEndChild( node1 );
-
-    for(int i = 0; i < this->m_gridLocations->GetNumberCols(); i++)
-        node1->SetAttribute(wxString::Format(wxT("c%d"), (int)i).mb_str(), this->m_gridLocations->GetColSize(i));
-
-    comment = new TiXmlComment();
-    s=" Data for Locations-Grid ";
-    comment->SetValue(s);
-    root->LinkEndChild( comment );
-
-    node = new TiXmlElement( "LocationsRowData" );
-    root->LinkEndChild( node );
-
-
-    for( int row = 0; row < this->m_gridLocations->GetNumberRows(); row++)
+    struct { wxGrid* grid; const char *comment, *widths, *child, *dataComment, *data; } parts[] =
     {
-        node1 = new TiXmlElement( "Data" );
-        node->LinkEndChild( node1 );
+        { m_gridLocations, " Locations-Grid ", "LocationsColumnWidth", "Locations",
+          " Data for Locations-Grid ", "LocationsRowData" },
+        { m_gridUnits, " Units-Grid ", "UnitsColumnWidth", "Units",
+          " Data for Units-Grid ", "UnitsRowData" },
+        { m_gridMaterial, " Material-Grid ", "MaterialColumnWidth", "Material",
+          " Data for Material-Grid ", "MaterialRowData" },
+        { m_gridFood, " Food-Grid ", "ProvisionsColumnWidth", "Provisions",
+          " Data for Provisions-Grid ", "ProvisionsRowData" }
+    };
 
-        for(int col = 0; col < this->m_gridLocations->GetNumberCols(); col++)
-            node1->SetAttribute(wxString::Format(wxT("c%d"), (int)col).mb_str(), this->m_gridLocations->GetCellValue(row,col).mb_str());
+    for(int p = 0; p < 4; p++)
+    {
+        wxGrid* grid = parts[p].grid;
+        ItemGrid* items = getItems(grid);
+
+        if(columnWidths)
+        {
+            AddComment(root, parts[p].comment);
+            TiXmlElement* element = AddElement(AddElement(root, parts[p].widths), parts[p].child);
+            element->SetAttribute("dpi", 96);      // older versions wrote pixels of the screen
+            for(int i = 0; i < grid->GetNumberCols(); i++)
+            {
+                int width = FindItToDIP(this, grid->GetColSize(i));
+                if(width == 0 && items) width = items->width[i];    // hidden without a logbook
+                element->SetAttribute(ColumnName(i), width);
+            }
+        }
+
+        AddComment(root, parts[p].dataComment);
+        TiXmlElement* node = AddElement(root, parts[p].data);
+        for(int row = 0; row < grid->GetNumberRows(); row++)
+        {
+            TiXmlElement* element = AddElement(node, "Data");
+            for(int col = 0; col < grid->GetNumberCols(); col++)
+            {
+                wxString value = grid->GetCellValue(row,col);
+                if(items && col == BUY)     // independent of the language and the preferences
+                    value = isBuy(grid,row) ? "Yes" : "";
+                else if(items && col == TOBUY && value == "0")
+                    value = "";
+                element->SetAttribute(ColumnName(col), std::string(value.ToUTF8()));
+            }
+        }
     }
 
-////////// Units ///////////
-    comment = new TiXmlComment();
-    s=" Units-Grid ";
-    comment->SetValue(s);
-    root->LinkEndChild( comment );
+    TiXmlPrinter printer;
+    doc.Accept(&printer);
+    return printer.CStr();
+}
 
-    node = new TiXmlElement( "UnitsColumnWidth" );
-    root->LinkEndChild( node );
+bool MainDialog::saveData()
+{
+    commitEdits();
+    if(!m_canSave) return true;     // the user has been told
 
-    node1 = new TiXmlElement( "Units" );
-    node->LinkEndChild( node1 );
+    const std::string data = getData(true);
+    const wxString file = pHome_Locn + _T("findit.xml");
+    const wxString newFile = file + _T(".new");
 
-    for(int i = 0; i < this->m_gridUnits->GetNumberCols(); i++)
-        node1->SetAttribute(wxString::Format(wxT("c%d"), (int)i).mb_str(), this->m_gridUnits->GetColSize(i));
-
-    comment = new TiXmlComment();
-    s=" Data for Units-Grid ";
-    comment->SetValue(s);
-    root->LinkEndChild( comment );
-
-    node = new TiXmlElement( "UnitsRowData" );
-    root->LinkEndChild( node );
-
-
-    for( int row = 0; row < this->m_gridUnits->GetNumberRows(); row++)
+    // keep the old file until the new one is complete
+    bool ok = false;
     {
-        node1 = new TiXmlElement( "Data" );
-        node->LinkEndChild( node1 );
-        node1->SetAttribute("c0",(const char*)m_gridUnits->GetCellValue(row,0).mb_str());
+        wxLogNull quiet;
+        wxFFile out(newFile, "wb");
+        if(out.IsOpened())
+        {
+            ok = out.Write(data.data(), data.size()) == data.size();
+            ok = out.Close() && ok;
+            ok = ok && wxRenameFile(newFile, file, true);
+        }
     }
-/////////// Material ////////////
-    comment = new TiXmlComment();
-    s=" Material-Grid ";
-    comment->SetValue(s);
-    root->LinkEndChild( comment );
-
-    node = new TiXmlElement( "MaterialColumnWidth" );
-    root->LinkEndChild( node );
-
-    node1 = new TiXmlElement( "Material" );
-    node->LinkEndChild( node1 );
-
-    for(int i = 0; i < this->m_gridMaterial->GetNumberCols(); i++)
-        node1->SetAttribute(wxString::Format(wxT("c%d"), (int)i).mb_str(), this->m_gridMaterial->GetColSize(i));
-
-    comment = new TiXmlComment();
-    s=" Data for Material-Grid ";
-    comment->SetValue(s);
-    root->LinkEndChild( comment );
-
-    node = new TiXmlElement( "MaterialRowData" );
-    root->LinkEndChild( node );
-
-
-    for( int row = 0; row < this->m_gridMaterial->GetNumberRows(); row++)
+    if(!ok)
     {
-        node1 = new TiXmlElement( "Data" );
-        node->LinkEndChild( node1 );
+        wxMessageBox(wxString::Format(_("FindIt could not save your data in\n%s"), file),
+                     _("FindIt"), wxOK | wxICON_ERROR, this);
+        return false;
+    }
+    m_loadedData = getData(false);
+    return true;
+}
 
-        for(int col = 0; col < this->m_gridMaterial->GetNumberCols(); col++)
-            node1->SetAttribute(wxString::Format(wxT("c%d"), (int)col).mb_str(), this->m_gridMaterial->GetCellValue(row,col).mb_str());
+// Make a copy of a data file that can't be read, before it is overwritten
+void MainDialog::keepDamagedFile(const wxString& file)
+{
+    wxString copy = pHome_Locn + wxDateTime::Now().Format("findit-damaged-%Y%m%d-%H%M%S.xml");
+    {
+        wxLogNull quiet;
+        m_canSave = wxCopyFile(file, copy);
     }
 
-/////////// Food ////////////
-    comment = new TiXmlComment();
-    s=" Food-Grid ";
-    comment->SetValue(s);
-    root->LinkEndChild( comment );
-
-    node = new TiXmlElement( "ProvisionsColumnWidth" );
-    root->LinkEndChild( node );
-
-    node1 = new TiXmlElement( "Provisions" );
-    node->LinkEndChild( node1 );
-
-    for(int i = 0; i < this->m_gridFood->GetNumberCols(); i++)
-        node1->SetAttribute(wxString::Format(wxT("c%d"), (int)i).mb_str(), this->m_gridFood->GetColSize(i));
-
-    comment = new TiXmlComment();
-    s=" Data for Provisions-Grid ";
-    comment->SetValue(s);
-    root->LinkEndChild( comment );
-
-    node = new TiXmlElement( "ProvisionsRowData" );
-    root->LinkEndChild( node );
-
-
-    for( int row = 0; row < this->m_gridFood->GetNumberRows(); row++)
-    {
-        node1 = new TiXmlElement( "Data" );
-        node->LinkEndChild( node1 );
-
-        for(int col = 0; col < this->m_gridFood->GetNumberCols(); col++)
-            node1->SetAttribute(wxString::Format(wxT("c%d"), (int)col).mb_str(), this->m_gridFood->GetCellValue(row,col).mb_str());
-    }
-    wxString xml = pHome_Locn;
-    xml += _T("findit.xml");
-    doc.SaveFile(xml.mb_str());
+    wxString message;
+    if(m_canSave)
+        message = wxString::Format(_("FindIt could not read all of its data file.\nA copy of it is kept in\n%s"), copy);
+    else
+        message = wxString::Format(_("FindIt could not read its data file. Changes will not be saved.\n%s"), file);
+    wxMessageBox(message, _("FindIt"), wxOK | wxICON_WARNING, this);
 }
 
 void MainDialog::loadData()
 {
-    wxString xml = pHome_Locn;
-    xml += _T("findit.xml");
-    TiXmlDocument doc(xml.mb_str());
+    const wxString file = pHome_Locn + _T("findit.xml");
+    if(!wxFileExists(file)) return;
 
-    if (!doc.LoadFile(TIXML_ENCODING_LEGACY)) return;
-
-    TiXmlHandle hDoc(&doc);
-    TiXmlElement* pElem;
-    TiXmlHandle hRoot(0);
-
-    pElem=hDoc.FirstChildElement().Element();
-    if (!pElem) return;
-    hRoot=TiXmlHandle(pElem);
-
-/////////// Locations //////////////
-    TiXmlElement* pnode  =  hRoot.FirstChild( "LocationsColumnWidth" ).FirstChild().Element();
-
-    int colWidth;
-    for( ; pnode; pnode=pnode->NextSiblingElement())
+    std::string data;
+    bool ok;
     {
-        for(int i = 0; i < this->m_gridLocations->GetNumberCols(); i++)
+        wxLogNull quiet;
+        wxFFile in(file, "rb");
+        ok = in.IsOpened();
+        if(ok)
         {
-            pnode->QueryIntAttribute(wxString::Format(_T("c%i"),i).mb_str(), &colWidth);
-            this->m_gridLocations->SetColSize(i,colWidth);
+            data.resize(in.Length());
+            ok = data.empty() || in.Read(&data[0], data.size()) == data.size();
         }
     }
 
-    pnode  =  hRoot.FirstChild( "LocationsRowData" ).FirstChild().Element();
-
-    wxString data;
-    int lastRow;
-    for( ; pnode; pnode=pnode->NextSiblingElement())
+    TiXmlDocument doc;
+    if(ok)
     {
-        this->m_gridLocations->AppendRows();
-		//Fix Black Area
-		applyGridColors(m_gridLocations);
-		
-        lastRow = this->m_gridLocations->GetNumberRows()-1;
-
-        for(int i = 0; i < this->m_gridLocations->GetNumberCols(); i++)
-        {
-
-            data = wxString(pnode->Attribute(wxString::Format(_T("c%i"),i).mb_str()),wxConvUTF8);
-            this->m_gridLocations->SetCellValue(lastRow,i,data);
-            switch(i)
-            {
-            case 0:
-                if(!data.IsEmpty()) location1.Add(data);
-                break;
-            case 1:
-                if(!data.IsEmpty()) location2.Add(data);
-                break;
-            case 2:
-                if(!data.IsEmpty()) location3.Add(data);
-                break;
-            case 3:
-                if(!data.IsEmpty()) location4.Add(data);
-                break;
-            case 4:
-                if(!data.IsEmpty()) location5.Add(data);
-                break;
-            case 5:
-                if(!data.IsEmpty()) location6.Add(data);
-                break;
-            }
-        }
-    }
-/////////// Units //////////////
-    pnode  =  hRoot.FirstChild( "UnitsColumnWidth" ).FirstChild().Element();
-
-    pnode->QueryIntAttribute("c0", &colWidth);
-    this->m_gridUnits->SetColSize(0,colWidth);
-
-    pnode  =  hRoot.FirstChild( "UnitsRowData" ).FirstChild().Element();
-
-    for( ; pnode; pnode=pnode->NextSiblingElement())
-    {
-        this->m_gridUnits->AppendRows();
-		// Fix Black area
-		applyGridColors(m_gridUnits);
-		
-        lastRow = this->m_gridUnits->GetNumberRows()-1;
-
-        data = wxString(pnode->Attribute("c0"),wxConvUTF8);
-        this->m_gridUnits->SetCellValue(lastRow,0,data);
-        if(!data.IsEmpty()) unit.Add(data);
+        size_t start = data.compare(0, 3, "\xEF\xBB\xBF") ? 0 : 3;
+        doc.Parse(data.c_str() + start, 0, TIXML_ENCODING_LEGACY);
     }
 
-/////////// Material //////////////
-    pnode  =  hRoot.FirstChild( "MaterialColumnWidth" ).FirstChild().Element();
+    TiXmlHandle hRoot(doc.RootElement());
+    readWidths(hRoot.FirstChild("LocationsColumnWidth").FirstChildElement().Element(), m_gridLocations);
+    readWidths(hRoot.FirstChild("UnitsColumnWidth").FirstChildElement().Element(), m_gridUnits);
+    readWidths(hRoot.FirstChild("MaterialColumnWidth").FirstChildElement().Element(), m_gridMaterial);
+    readWidths(hRoot.FirstChild("ProvisionsColumnWidth").FirstChildElement().Element(), m_gridFood);
 
-    for( ; pnode; pnode=pnode->NextSiblingElement())
+    readRows(hRoot.FirstChild("LocationsRowData").FirstChildElement().Element(), m_gridLocations);
+    readRows(hRoot.FirstChild("UnitsRowData").FirstChildElement().Element(), m_gridUnits);
+    readRows(hRoot.FirstChild("MaterialRowData").FirstChildElement().Element(), m_gridMaterial);
+    readRows(hRoot.FirstChild("ProvisionsRowData").FirstChildElement().Element(), m_gridFood);
+
+    if(!ok || doc.Error() || !doc.RootElement())
+        keepDamagedFile(file);
+}
+
+void MainDialog::readWidths(TiXmlElement* element, wxGrid* grid)
+{
+    if(!element) return;
+
+    ItemGrid* items = getItems(grid);
+    int dpi = 0;
+    element->QueryIntAttribute("dpi", &dpi);
+
+    for(int i = 0; i < grid->GetNumberCols(); i++)
     {
-        for(int i = 0; i < this->m_gridMaterial->GetNumberCols(); i++)
+        int width = 0;
+        if(element->QueryIntAttribute(ColumnName(i).c_str(), &width) != TIXML_SUCCESS || width <= 0)
+            continue;
+
+        if(!dpi)
         {
-            pnode->QueryIntAttribute(wxString::Format(_T("c%i"),i).mb_str(), &colWidth);
-            this->m_gridMaterial->SetColSize(i,colWidth);
+            // Pixels, and the old defaults gave the Unit column the width of
+            // the Text column
+            width = FindItToDIP(this, width);
+            if(items && i == UNIT) width = defaultWidth[i];
+            width = wxMax(width, items ? defaultWidth[i] : 80);
         }
+        width = wxMin(width, 2000);
+
+        if(items) items->width[i] = width;
+        grid->SetColSize(i, FindItFromDIP(this, width));
     }
+}
 
-    pnode  =  hRoot.FirstChild( "MaterialRowData" ).FirstChild().Element();
+void MainDialog::readRows(TiXmlElement* element, wxGrid* grid)
+{
+    int count = 0;
+    for(TiXmlElement* e = element; e; e = e->NextSiblingElement()) count++;
+    if(!count) return;
 
-    for( ; pnode; pnode=pnode->NextSiblingElement())
+    const bool isItems = getItems(grid) != NULL;
+    int row = grid->GetNumberRows();
+    grid->BeginBatch();
+    grid->AppendRows(count);
+
+    for(; element; element = element->NextSiblingElement(), row++)
     {
-        lastRow = this->addLineMaterial();
+        for(int col = 0; col < grid->GetNumberCols(); col++)
+            grid->SetCellValue(row, col, ReadText(element->Attribute(ColumnName(col).c_str())));
 
-        for(int i = 0; i < this->m_gridMaterial->GetNumberCols(); i++)
+        if(!isItems) continue;
+
+        const wxString buy = grid->GetCellValue(row,BUY);
+        const wxString balance = grid->GetCellValue(row,TOBUY);
+        const double missing = Number(grid->GetCellValue(row,QUOTA)) - Number(grid->GetCellValue(row,ACTUELL));
+        if(Number(balance) == 0 && missing > 0)
         {
-            if(i == BUY)
-            {
-                data = wxString(pnode->Attribute(wxString::Format(_T("c%i"),i).mb_str()),wxConvUTF8);
-                if(pPlugin->buyNo)
-                {
-                    if(data == _T(""))
-                        this->m_gridMaterial->SetCellValue(lastRow,BUY,_("No"));
-                    else
-                        this->m_gridMaterial->SetCellValue(lastRow,BUY,data);
-                    continue;
-                }
-                else
-                {
-                    if(data == _("No"))
-                        this->m_gridMaterial->SetCellValue(lastRow,BUY,_T(""));
-                    else
-                        this->m_gridMaterial->SetCellValue(lastRow,BUY,data);
-                    continue;
-                }
-            }
-
-            if(i != TOBUY)
-            {
-                data = wxString(pnode->Attribute(wxString::Format(_T("c%i"),i).mb_str()),wxConvUTF8);
-                this->m_gridMaterial->SetCellValue(lastRow,i,data);
-            }
+            setBalance(grid, row, missing);
+            setBuy(grid, row, true);
+            continue;
         }
+
+        if(balance.empty() || balance == "0")
+            setBalance(grid, row, 0);
+
+        if(buy == "Yes" || buy == _("Yes"))
+            setBuy(grid, row, true);
+        else if(buy.empty() || buy == "No" || buy == _("No"))
+            setBuy(grid, row, false);
+        else    // saved by an older version in another language
+            setBuy(grid, row, Number(balance) > 0);
     }
-
-/////////// Provisions //////////////
-    pnode  =  hRoot.FirstChild( "ProvisionsColumnWidth" ).FirstChild().Element();
-
-    for( ; pnode; pnode=pnode->NextSiblingElement())
-    {
-        for(int i = 0; i < this->m_gridFood->GetNumberCols(); i++)
-        {
-            pnode->QueryIntAttribute(wxString::Format(_T("c%i"),i).mb_str(), &colWidth);
-            this->m_gridFood->SetColSize(i,colWidth);
-        }
-    }
-
-    pnode  =  hRoot.FirstChild( "ProvisionsRowData" ).FirstChild().Element();
-
-    for( ; pnode; pnode=pnode->NextSiblingElement())
-    {
-        lastRow = this->addLineFood();
-
-        for(int i = 0; i < this->m_gridFood->GetNumberCols(); i++)
-        {
-            if(i == BUY)
-            {
-                data = wxString(pnode->Attribute(wxString::Format(_T("c%i"),i).mb_str()),wxConvUTF8);
-                if(pPlugin->buyNo)
-                {
-                    if(data == _T(""))
-                        this->m_gridFood->SetCellValue(lastRow,BUY,_("No"));
-                    else
-                        this->m_gridFood->SetCellValue(lastRow,BUY,data);
-                    continue;
-                }
-                else
-                {
-                    if(data == _("No"))
-                        this->m_gridFood->SetCellValue(lastRow,BUY,_T(""));
-                    else
-                        this->m_gridFood->SetCellValue(lastRow,BUY,data);
-                    continue;
-                }
-            }
-            if(i != TOBUY)
-            {
-                data = wxString(pnode->Attribute(wxString::Format(_T("c%i"),i).mb_str()),wxConvUTF8);
-                this->m_gridFood->SetCellValue(lastRow,i,data);
-            }
-        }
-    }
-
-    for(int row = 0; row < this->m_gridMaterial->GetNumberRows(); row++)
-        for(int col = QUOTA; col < UNIT; col++)
-        {
-            int quota = wxAtoi(m_gridMaterial->GetCellValue(row,QUOTA));
-            int actuell = wxAtoi(m_gridMaterial->GetCellValue(row,ACTUELL));
-            if(actuell < quota)
-            {
-                int diff = quota - actuell;
-                this->m_gridMaterial->SetCellValue(row,TOBUY,wxString::Format(_("%i"),diff));
-                this->m_gridMaterial->SetCellValue(row,BUY,_("Yes"));
-            }
-            else
-            {
-                if(pPlugin->toBuyZero)
-                    this->m_gridMaterial->SetCellValue(row,TOBUY,_T("0"));
-                if(pPlugin->buyNo)
-                    this->m_gridMaterial->SetCellValue(row,BUY,_("No"));
-                else
-                    this->m_gridMaterial->SetCellValue(row,BUY,_T(""));
-            }
-        }
-
-    for(int row = 0; row < this->m_gridFood->GetNumberRows(); row++)
-        for(int col = QUOTA; col < UNIT; col++)
-        {
-            int quota = wxAtoi(m_gridFood->GetCellValue(row,QUOTA));
-            int actuell = wxAtoi(m_gridFood->GetCellValue(row,ACTUELL));
-            if(actuell < quota)
-            {
-                int diff = quota - actuell;
-                this->m_gridFood->SetCellValue(row,TOBUY,wxString::Format(_("%i"),diff));
-                this->m_gridFood->SetCellValue(row,BUY,_("Yes"));
-            }
-            else
-            {
-                if(pPlugin->toBuyZero)
-                    this->m_gridFood->SetCellValue(row,TOBUY,_T("0"));
-                if(pPlugin->buyNo)
-                    this->m_gridFood->SetCellValue(row,BUY,_("No"));
-                else
-                    this->m_gridFood->SetCellValue(row,BUY,_T(""));
-            }
-        }
+    grid->EndBatch();
 }
 
 //////////////////////////// myGridStringTable /////////
@@ -1299,12 +962,12 @@ WX_DEFINE_OBJARRAY(myGridStringArray)
 //IMPLEMENT_DYNAMIC_CLASS( myGridStringTable, wxGridTableBase )
 
 myGridStringTable::myGridStringTable()
-    : wxGridTableBase()
+    : wxGridTableBase(), m_numCols( 0 )
 {
 }
 
 myGridStringTable::myGridStringTable( int numRows, int numCols )
-    : wxGridTableBase()
+    : wxGridTableBase(), m_numCols( numCols )
 {
     m_data.Alloc( numRows );
 
@@ -1329,7 +992,7 @@ int myGridStringTable::GetNumberCols()
     if ( m_data.GetCount() > 0 )
         return m_data[0].GetCount();
     else
-        return 0;
+        return m_numCols;       // also when all rows are deleted
 }
 
 wxString myGridStringTable::GetValue( int row, int col )
@@ -1681,35 +1344,6 @@ void myGridStringTable::SetColLabelValue( int col, const wxString& value )
 
     m_colLabels[col] = value;
 }
-
-void MainDialog::applyGridColors(wxGrid* grid)
-{
-    // Set defaults
-    grid->SetDefaultCellBackgroundColour(*wxWHITE);
-    grid->SetDefaultCellTextColour(*wxBLACK);
-    grid->SetLabelBackgroundColour(*wxWHITE);
-    grid->SetLabelTextColour(*wxBLACK);
-
-    // Apply to all existing cells
-    int rows = grid->GetNumberRows();
-    int cols = grid->GetNumberCols();
-
-    for (int r = 0; r < rows; ++r) {
-        for (int c = 0; c < cols; ++c) {
-            grid->SetCellBackgroundColour(r, c, *wxWHITE);
-            grid->SetCellTextColour(r, c, *wxBLACK);
-        }
-    }
-
-    grid->Refresh();
-}
-
-
-
-
-
-
-
 
 /*
 wxString myGridTable::GetTypeName(int row,int col)

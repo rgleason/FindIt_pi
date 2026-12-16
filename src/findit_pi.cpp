@@ -33,6 +33,7 @@
 #endif //precompiled headers
 
 #include <wx/aui/aui.h>
+#include <wx/display.h>
 #include <wx/fileconf.h>
 
 #include "findit_pi.h"
@@ -57,6 +58,18 @@ extern "C" DECL_EXP void destroy_pi(opencpn_plugin* p)
 findit_pi::findit_pi(void *ppimgr)
    :opencpn_plugin_118(ppimgr)
 {
+    isLogbookReady = false;
+    isLogbookWindowShown = false;
+    buyNo = toBuyZero = lastRowDefault = 0;
+    m_parent_window = NULL;
+    m_pFindItWindow = NULL;
+    m_AUImgr = NULL;
+    m_pconfig = NULL;
+    m_show_id = m_hide_id = m_leftclick_tool_id = -1;
+    m_colorScheme = PI_GLOBAL_COLOR_SCHEME_RGB;
+    m_windowX = m_windowY = -1;
+    m_windowWidth = m_windowHeight = -1;
+
   // Create the PlugIn icons
     initialize_images();
 
@@ -82,7 +95,7 @@ findit_pi::findit_pi(void *ppimgr)
        m_panelBitmap = wxBitmap(panelIcon);
     else
        wxLogWarning("Findit panel icon has NOT been loaded");
-       m_bFINDITShowIcon = false;
+    m_bFINDITShowIcon = false;
  // End of from Shipdriver
 }
 
@@ -110,33 +123,10 @@ int findit_pi::Init(void)
     //    Get a pointer to the opencpn display canvas, to use as a parent for windows created
     m_parent_window = GetOCPNCanvasWindow();
 
-      //    This PlugIn needs a toolbar icon, so request its insertion if enabled locally
-    //         Findit had the code below which did not use SVG
-    //         Create the Context Menu Items
-    //         In order to avoid an ASSERT on msw debug builds,
-    //         we need to create a dummy menu to act as a surrogate parent of the created MenuItems
-    //         The Items will be re-parented when added to the real context menu
+    //    This PlugIn needs a toolbar icon, so request its insertion if enabled locally
+    if(m_bFINDITShowIcon)
+        InsertTool();
 
-wxMenu dummy_menu;
-   m_bFINDITShowIcon = true;
-   if(m_bFINDITShowIcon)
-
-#ifdef PLUGIN_USE_SVG
-         // This PlugIn needs a toolbar icon, so request SVG insertion
-		 //extern "C"  DECL_EXP
-		 // int InsertPlugInToolSVG(wxString label, wxString SVGfile, wxString SVGfileRollover, wxString SVGfileToggled,
-
-      m_leftclick_tool_id = InsertPlugInToolSVG( "Findit" , _svg_findit, _svg_findit_rollover, _svg_findit_toggled, wxITEM_CHECK,
-	               _("Findit"),  _T( "" ), NULL,
-				   FINDIT_TOOL_POSITION, 0, this);
-
-#else
- 
-	 m_leftclick_tool_id  = InsertPlugInTool(_T(""), _img_findit, _img_findit, wxITEM_CHECK,
-	                _("FindIt"), _T(""), NULL,
-					FINDIT_TOOL_POSITION, 0, this);
-
-#endif
     return (
                WANTS_TOOLBAR_CALLBACK    |
                WANTS_PREFERENCES         |
@@ -148,10 +138,77 @@ bool findit_pi::DeInit(void)
 {
     if(m_pFindItWindow)
     {
-        m_pFindItWindow->Destroy();
-        m_pFindItWindow = NULL;
+        // OpenCPN is closing, or the plugin is being disabled
+        m_pFindItWindow->saveData();
+        CloseFindItWindow();
     }
     return true;
+}
+
+void findit_pi::InsertTool()
+{
+#ifdef PLUGIN_USE_SVG
+    m_leftclick_tool_id = InsertPlugInToolSVG( "Findit" , _svg_findit, _svg_findit_rollover, _svg_findit_toggled, wxITEM_CHECK,
+                                               _("Findit"),  _T( "" ), NULL,
+                                               FINDIT_TOOL_POSITION, 0, this);
+#else
+    m_leftclick_tool_id  = InsertPlugInTool(_T(""), _img_findit, _img_findit, wxITEM_CHECK,
+                                            _("FindIt"), _T(""), NULL,
+                                            FINDIT_TOOL_POSITION, 0, this);
+#endif
+}
+
+void findit_pi::SaveWindow()
+{
+    if(m_pFindItWindow && !m_pFindItWindow->IsIconized() && !m_pFindItWindow->IsMaximized())
+    {
+        m_windowX = m_pFindItWindow->GetPosition().x;
+        m_windowY = m_pFindItWindow->GetPosition().y;
+        m_windowWidth = FindItToDIP(m_pFindItWindow, m_pFindItWindow->GetSize().x);
+        m_windowHeight = FindItToDIP(m_pFindItWindow, m_pFindItWindow->GetSize().y);
+        SaveConfig();
+    }
+}
+
+void findit_pi::PlaceWindow()
+{
+    const bool known = m_windowWidth > 100 && m_windowHeight > 100;
+    const int width = known ? m_windowWidth : 943;
+    const int height = known ? m_windowHeight : 518;
+
+    // the last position, if that display is still there
+    const wxPoint position(m_windowX, m_windowY);
+    const bool move = known && wxDisplay::GetFromPoint(position + wxPoint(50, 10)) != wxNOT_FOUND;
+    if(move)
+        m_pFindItWindow->Move(position);
+
+    wxSize size(FindItFromDIP(m_pFindItWindow, width), FindItFromDIP(m_pFindItWindow, height));
+    const int display = wxDisplay::GetFromWindow(m_pFindItWindow);
+    size.DecTo(wxDisplay(display == wxNOT_FOUND ? 0 : display).GetClientArea().GetSize());
+    m_pFindItWindow->SetSize(size);
+
+    if(!move)
+        m_pFindItWindow->Centre(wxBOTH);
+}
+
+void findit_pi::CloseFindItWindow()
+{
+    if(!m_pFindItWindow)
+        return;
+
+    SaveWindow();
+    MainDialog* window = m_pFindItWindow;
+    m_pFindItWindow = NULL;
+    window->Hide();
+    window->Destroy();
+
+    if(m_bFINDITShowIcon)
+        SetToolbarItemState(m_leftclick_tool_id, false);
+}
+
+bool findit_pi::isDarkScheme()
+{
+    return m_colorScheme == PI_GLOBAL_COLOR_SCHEME_DUSK || m_colorScheme == PI_GLOBAL_COLOR_SCHEME_NIGHT;
 }
 
 void findit_pi::SetPluginMessage(wxString &message_id, wxString &message_body)
@@ -232,26 +289,43 @@ wxBitmap* findit_pi::GetPlugInBitmap() { return &m_panelBitmap; }
 
 void findit_pi::SetColorScheme(PI_ColorScheme cs)
 {
+    m_colorScheme = cs;
     if (NULL == m_pFindItWindow)
         return;
     DimeWindow(m_pFindItWindow);
+    m_pFindItWindow->applyColors();
 }
 
 void findit_pi::OnToolbarToolCallback(int id)
 {
+    if(m_pFindItWindow && m_pFindItWindow->IsShown() && !m_pFindItWindow->IsIconized())
+    {
+        // the second click closes the window
+        if(m_pFindItWindow->saveData())
+            CloseFindItWindow();
+        else
+            SetToolbarItemState(m_leftclick_tool_id, true);
+        return;
+    }
+
+    isLogbookReady = false;     // until the logbook answers
     SendPluginMessage(_T("LOGBOOK_IS_READY_FOR_REQUEST"), wxEmptyString);
     if(NULL == m_pFindItWindow)
+    {
         m_pFindItWindow = new MainDialog(this->m_parent_window,this);
+        PlaceWindow();
+    }
     else
     {
         if(m_pFindItWindow->IsIconized())
             m_pFindItWindow->Iconize(false);
     }
 
-    SetColorScheme(PI_ColorScheme());
+    SetColorScheme(m_colorScheme);
 
     m_pFindItWindow->Show();
     m_pFindItWindow->SetFocus();
+    SetToolbarItemState(m_leftclick_tool_id, true);
 }
 
 void findit_pi::SetDefaults(void)
@@ -260,10 +334,7 @@ void findit_pi::SetDefaults(void)
     if(!m_bFINDITShowIcon)
     {
         m_bFINDITShowIcon = true;
-
-        m_leftclick_tool_id  = InsertPlugInTool(_T(""), _img_findit, _img_findit, wxITEM_NORMAL,
-                                                _("FindIt"), _T(""), NULL, FINDIT_TOOL_POSITION, 0, this);
-
+        InsertTool();
     }
 }
 
@@ -294,7 +365,7 @@ void findit_pi::ShowPreferencesDialog( wxWindow* parent )
 
         if((buyNo != buyNotemp) || (toBuyZero != toBuyZerotemp) || (lastRowDefault != lastRowDefaulttemp))
             if(m_pFindItWindow)
-                m_pFindItWindow->reloadData();
+                m_pFindItWindow->applyOptions();
 
         //    Show Icon changed value?
         if(m_bFINDITShowIcon != dlg->m_checkBoxFindItIcon->GetValue())
@@ -302,18 +373,11 @@ void findit_pi::ShowPreferencesDialog( wxWindow* parent )
             m_bFINDITShowIcon = dlg->m_checkBoxFindItIcon->GetValue();
 
             if(m_bFINDITShowIcon)
-                m_leftclick_tool_id  = InsertPlugInTool(_T(""), _img_findit, _img_findit, wxITEM_NORMAL,
-                                                        _("FindIt"), _T(""), NULL, FINDIT_TOOL_POSITION, 0, this);
+                InsertTool();
             else
                 RemovePlugInTool(m_leftclick_tool_id);
         }
         SaveConfig();
-    }
-    else
-    {
-        if(buyNo != buyNotemp || toBuyZero != toBuyZerotemp || lastRowDefault != lastRowDefaulttemp)
-            if(m_pFindItWindow)
-                m_pFindItWindow->reloadData();
     }
     delete dlg;
 }
@@ -327,6 +391,10 @@ void findit_pi::SaveConfig()
         m_pconfig->Write ( _T( "buyNo" ), buyNo );
         m_pconfig->Write ( _T( "toBuyZero" ), toBuyZero );
         m_pconfig->Write ( _T( "lastRowDefault" ), lastRowDefault );
+        m_pconfig->Write ( _T( "WindowX" ), m_windowX );
+        m_pconfig->Write ( _T( "WindowY" ), m_windowY );
+        m_pconfig->Write ( _T( "WindowWidth" ), m_windowWidth );
+        m_pconfig->Write ( _T( "WindowHeight" ), m_windowHeight );
     }
 }
 
@@ -339,6 +407,10 @@ void findit_pi::LoadConfig()
         m_pconfig->Read ( _T( "buyNo" ),  &buyNo, 0 );
         m_pconfig->Read ( _T( "toBuyZero" ),  &toBuyZero, 0 );
         m_pconfig->Read ( _T( "lastRowDefault" ), &lastRowDefault, 0 );
+        m_pconfig->Read ( _T( "WindowX" ), &m_windowX, -1 );
+        m_pconfig->Read ( _T( "WindowY" ), &m_windowY, -1 );
+        m_pconfig->Read ( _T( "WindowWidth" ), &m_windowWidth, -1 );
+        m_pconfig->Read ( _T( "WindowHeight" ), &m_windowHeight, -1 );
     }
 }
 //////////////////////OptionsDialog ////////////////////

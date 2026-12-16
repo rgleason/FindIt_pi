@@ -191,6 +191,10 @@ public:
     wxGrid* m_gridFood;
     wxGrid* m_gridLocations;
     wxGrid* m_gridUnits;
+    wxButton* m_buttonDeleteLineMaterial;
+    wxButton* m_buttonDeleteLineFood;
+    wxButton* m_buttonDeleteLineLocations;
+    wxButton* m_buttonDeleteLineUnits;
 
     FindItDialog( wxWindow* parent, wxWindowID id = wxID_ANY, const wxString& title = _("FindIt"), const wxPoint& pos = wxDefaultPosition, const wxSize& size = wxSize( 943,518 ), long style = wxCLOSE_BOX|wxDEFAULT_DIALOG_STYLE|wxRESIZE_BORDER|wxSTAY_ON_TOP);
     ~FindItDialog();

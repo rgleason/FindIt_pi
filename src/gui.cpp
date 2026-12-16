@@ -6,6 +6,7 @@
 ///////////////////////////////////////////////////////////////////////////
 
 #include "gui.h"
+#include "findit.h"
 
 ///////////////////////////////////////////////////////////////////////////
 
@@ -29,13 +30,16 @@ FindItDialog::FindItDialog( wxWindow* parent, wxWindowID id, const wxString& tit
 
     bSizer7->Add( m_buttonaddLineMaterial, 0, wxALL, 5 );
 
+    m_buttonDeleteLineMaterial = new wxButton( m_panel1, wxID_ANY, _("Delete Line"), wxDefaultPosition, wxDefaultSize, 0 );
+    bSizer7->Add( m_buttonDeleteLineMaterial, 0, wxALL, 5 );
+
     m_staticText1 = new wxStaticText( m_panel1, wxID_ANY, _("Enter Searchstring:"), wxDefaultPosition, wxDefaultSize, 0 );
     m_staticText1->Wrap( -1 );
     bSizer7->Add( m_staticText1, 0, wxALL|wxALIGN_CENTER_VERTICAL, 5 );
 
     m_textCtrl1 = new wxTextCtrl( m_panel1, wxID_ANY, wxEmptyString, wxDefaultPosition, wxDefaultSize, 0 );
     m_textCtrl1->SetToolTip( _("Separate more than one string with a blank") );
-    m_textCtrl1->SetMinSize( wxSize( 300,-1 ) );
+    m_textCtrl1->SetMinSize( wxSize( FindItFromDIP( this, 300 ),-1 ) );
 
     bSizer7->Add( m_textCtrl1, 0, wxALL|wxALIGN_CENTER_VERTICAL, 5 );
 
@@ -56,23 +60,9 @@ FindItDialog::FindItDialog( wxWindow* parent, wxWindowID id, const wxString& tit
     m_gridMaterial->SetMargins( 0, 0 );
 
     // Columns
-    m_gridMaterial->SetColSize( 0, 36 );
-    m_gridMaterial->SetColSize( 1, 48 );
-    m_gridMaterial->SetColSize( 2, 48 );
-    m_gridMaterial->SetColSize( 3, 53 );
-    m_gridMaterial->SetColSize( 4, 62 );
-    m_gridMaterial->SetColSize( 5, 189 );
-    m_gridMaterial->SetColSize( 6, 70 );
-    m_gridMaterial->SetColSize( 7, 70 );
-    m_gridMaterial->SetColSize( 8, 70 );
-    m_gridMaterial->SetColSize( 9, 70 );
-    m_gridMaterial->SetColSize( 10, 70 );
-    m_gridMaterial->SetColSize( 11, 70 );
-	m_gridMaterial->SetColSize( 12, 70 );
-	m_gridMaterial->SetColSize( 13, 100 );
     m_gridMaterial->EnableDragColMove( false );
     m_gridMaterial->EnableDragColSize( true );
-    m_gridMaterial->SetColLabelSize( 30 );
+    m_gridMaterial->SetColLabelSize( FindItFromDIP( this, 30 ) );
     m_gridMaterial->SetColLabelValue( 0, _("Buy") );
     m_gridMaterial->SetColLabelValue( 1, _("Priority") );
     m_gridMaterial->SetColLabelValue( 2, _("Quota") );
@@ -92,7 +82,7 @@ FindItDialog::FindItDialog( wxWindow* parent, wxWindowID id, const wxString& tit
     // Rows
     m_gridMaterial->AutoSizeRows();
     m_gridMaterial->EnableDragRowSize( true );
-    m_gridMaterial->SetRowLabelSize( 30 );
+    m_gridMaterial->SetRowLabelSize( FindItFromDIP( this, 40 ) );
     m_gridMaterial->SetRowLabelAlignment( wxALIGN_CENTRE, wxALIGN_CENTRE );
 
     // Label Appearance
@@ -117,13 +107,16 @@ FindItDialog::FindItDialog( wxWindow* parent, wxWindowID id, const wxString& tit
 
     bSizer4->Add( m_buttonaddLineFood, 0, wxALL, 5 );
 
+    m_buttonDeleteLineFood = new wxButton( m_panel2, wxID_ANY, _("Delete Line"), wxDefaultPosition, wxDefaultSize, 0 );
+    bSizer4->Add( m_buttonDeleteLineFood, 0, wxALL, 5 );
+
     m_staticText2 = new wxStaticText( m_panel2, wxID_ANY, _("Enter Searchstring:"), wxDefaultPosition, wxDefaultSize, 0 );
     m_staticText2->Wrap( -1 );
     bSizer4->Add( m_staticText2, 0, wxALL|wxALIGN_CENTER_VERTICAL, 5 );
 
     m_textCtrl11 = new wxTextCtrl( m_panel2, wxID_ANY, wxEmptyString, wxDefaultPosition, wxDefaultSize, 0 );
     m_textCtrl11->SetToolTip( _("Separate more than one string with a blank") );
-    m_textCtrl11->SetMinSize( wxSize( 300,-1 ) );
+    m_textCtrl11->SetMinSize( wxSize( FindItFromDIP( this, 300 ),-1 ) );
 
     bSizer4->Add( m_textCtrl11, 0, wxALL|wxALIGN_CENTER_VERTICAL, 5 );
 
@@ -144,23 +137,9 @@ FindItDialog::FindItDialog( wxWindow* parent, wxWindowID id, const wxString& tit
     m_gridFood->SetMargins( 0, 0 );
 
     // Columns
-    m_gridFood->SetColSize( 0, 34 );
-    m_gridFood->SetColSize( 1, 50 );
-    m_gridFood->SetColSize( 2, 45 );
-    m_gridFood->SetColSize( 3, 50 );
-    m_gridFood->SetColSize( 4, 48 );
-    m_gridFood->SetColSize( 5, 208 );
-    m_gridFood->SetColSize( 6, 68 );
-    m_gridFood->SetColSize( 7, 70 );
-    m_gridFood->SetColSize( 8, 70 );
-    m_gridFood->SetColSize( 9, 70 );
-    m_gridFood->SetColSize( 10, 70 );
-    m_gridFood->SetColSize( 11, 70 );
-	m_gridFood->SetColSize( 12, 70 );
-	m_gridFood->SetColSize( 13, 100 );
     m_gridFood->EnableDragColMove( false );
     m_gridFood->EnableDragColSize( true );
-    m_gridFood->SetColLabelSize( 30 );
+    m_gridFood->SetColLabelSize( FindItFromDIP( this, 30 ) );
     m_gridFood->SetColLabelValue( 0, _("Buy") );
     m_gridFood->SetColLabelValue( 1, _("Priority") );
     m_gridFood->SetColLabelValue( 2, _("Quota") );
@@ -179,7 +158,7 @@ FindItDialog::FindItDialog( wxWindow* parent, wxWindowID id, const wxString& tit
 
     // Rows
     m_gridFood->EnableDragRowSize( true );
-    m_gridFood->SetRowLabelSize( 30 );
+    m_gridFood->SetRowLabelSize( FindItFromDIP( this, 40 ) );
     m_gridFood->SetRowLabelAlignment( wxALIGN_CENTRE, wxALIGN_CENTRE );
 
     // Label Appearance
@@ -197,10 +176,13 @@ FindItDialog::FindItDialog( wxWindow* parent, wxWindowID id, const wxString& tit
     bSizer5 = new wxBoxSizer( wxVERTICAL );
 
     wxBoxSizer* bSizer6;
-    bSizer6 = new wxBoxSizer( wxVERTICAL );
+    bSizer6 = new wxBoxSizer( wxHORIZONTAL );
 
     m_buttonaddLineLocations = new wxButton( m_panel3, wxID_ANY, _("Add Line"), wxDefaultPosition, wxDefaultSize, 0 );
     bSizer6->Add( m_buttonaddLineLocations, 0, wxALL, 5 );
+
+    m_buttonDeleteLineLocations = new wxButton( m_panel3, wxID_ANY, _("Delete Line"), wxDefaultPosition, wxDefaultSize, 0 );
+    bSizer6->Add( m_buttonDeleteLineLocations, 0, wxALL, 5 );
 
     bSizer5->Add( bSizer6, 0, wxEXPAND, 5 );
 
@@ -214,13 +196,15 @@ FindItDialog::FindItDialog( wxWindow* parent, wxWindowID id, const wxString& tit
     m_gridLocations->SetMargins( 0, 0 );
 
     // Columns
-    m_gridLocations->SetColSize( 0, 104 );
-    m_gridLocations->SetColSize( 1, 104 );
-    m_gridLocations->SetColSize( 2, 104 );
-    m_gridLocations->SetColSize( 3, 104 );
+    m_gridLocations->SetColSize( 0, FindItFromDIP( this, 104 ) );
+    m_gridLocations->SetColSize( 1, FindItFromDIP( this, 104 ) );
+    m_gridLocations->SetColSize( 2, FindItFromDIP( this, 104 ) );
+    m_gridLocations->SetColSize( 3, FindItFromDIP( this, 104 ) );
+    m_gridLocations->SetColSize( 4, FindItFromDIP( this, 104 ) );
+    m_gridLocations->SetColSize( 5, FindItFromDIP( this, 104 ) );
     m_gridLocations->EnableDragColMove( false );
     m_gridLocations->EnableDragColSize( true );
-    m_gridLocations->SetColLabelSize( 30 );
+    m_gridLocations->SetColLabelSize( FindItFromDIP( this, 30 ) );
     m_gridLocations->SetColLabelValue( 0, _("Location") );
     m_gridLocations->SetColLabelValue( 1, _("Location") );
     m_gridLocations->SetColLabelValue( 2, _("Location") );
@@ -231,7 +215,7 @@ FindItDialog::FindItDialog( wxWindow* parent, wxWindowID id, const wxString& tit
 
     // Rows
     m_gridLocations->EnableDragRowSize( true );
-    m_gridLocations->SetRowLabelSize( 80 );
+    m_gridLocations->SetRowLabelSize( FindItFromDIP( this, 40 ) );
     m_gridLocations->SetRowLabelAlignment( wxALIGN_CENTRE, wxALIGN_CENTRE );
 
     // Label Appearance
@@ -254,6 +238,9 @@ FindItDialog::FindItDialog( wxWindow* parent, wxWindowID id, const wxString& tit
     m_buttonaddLineUnits = new wxButton( m_panel4, wxID_ANY, _("Add Line"), wxDefaultPosition, wxDefaultSize, 0 );
     bSizer71->Add( m_buttonaddLineUnits, 0, wxALL, 5 );
 
+    m_buttonDeleteLineUnits = new wxButton( m_panel4, wxID_ANY, _("Delete Line"), wxDefaultPosition, wxDefaultSize, 0 );
+    bSizer71->Add( m_buttonDeleteLineUnits, 0, wxALL, 5 );
+
     bSizer21->Add( bSizer71, 0, wxEXPAND, 5 );
 
     m_gridUnits = new wxGrid( m_panel4, wxID_ANY, wxDefaultPosition, wxDefaultSize, 0 );
@@ -266,10 +253,10 @@ FindItDialog::FindItDialog( wxWindow* parent, wxWindowID id, const wxString& tit
     m_gridUnits->SetMargins( 0, 0 );
 
     // Columns
-    m_gridUnits->SetColSize( 0, 82 );
+    m_gridUnits->SetColSize( 0, FindItFromDIP( this, 82 ) );
     m_gridUnits->EnableDragColMove( false );
     m_gridUnits->EnableDragColSize( true );
-    m_gridUnits->SetColLabelSize( 30 );
+    m_gridUnits->SetColLabelSize( FindItFromDIP( this, 30 ) );
     m_gridUnits->SetColLabelValue( 0, _("Unit") );
     m_gridUnits->SetColLabelAlignment( wxALIGN_CENTRE, wxALIGN_CENTRE );
 
