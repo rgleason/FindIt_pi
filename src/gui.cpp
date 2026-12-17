@@ -7,6 +7,7 @@
 
 #include "gui.h"
 #include "findit.h"
+#include "title_row.h"
 
 ///////////////////////////////////////////////////////////////////////////
 
@@ -291,6 +292,9 @@ FindItDialog::FindItDialog( wxWindow* parent, wxWindowID id, const wxString& tit
     this->Layout();
 
     this->Centre( wxBOTH );
+#ifdef OWN_TITLE_ROW
+    AddDialogTitleRow( this, wxSize( 110 * GetCharWidth(), 40 * GetCharHeight() ) );
+#endif
 
     // Connect Events
     this->Connect( wxEVT_CLOSE_WINDOW, wxCloseEventHandler( FindItDialog::OnCloseDialog ) );
@@ -367,6 +371,12 @@ OptionsDialog::OptionsDialog( wxWindow* parent, findit_pi* p, wxWindowID id, con
 
     this->SetSizeHints( wxDefaultSize, wxDefaultSize );
 
+#ifdef OWN_TITLE_ROW
+    wxWindow* page = NewScrolledPage( this );
+#else
+    wxWindow* page = this;
+#endif
+
     wxBoxSizer* bSizer10;
     bSizer10 = new wxBoxSizer( wxVERTICAL );
 
@@ -375,31 +385,31 @@ OptionsDialog::OptionsDialog( wxWindow* parent, findit_pi* p, wxWindowID id, con
     fgSizer1->SetFlexibleDirection( wxBOTH );
     fgSizer1->SetNonFlexibleGrowMode( wxFLEX_GROWMODE_SPECIFIED );
 
-    m_checkBoxFindItIcon = new wxCheckBox( this, wxID_ANY, _("Show FindIt Icon"), wxDefaultPosition, wxDefaultSize, 0 );
+    m_checkBoxFindItIcon = new wxCheckBox( page, wxID_ANY, _("Show FindIt Icon"), wxDefaultPosition, wxDefaultSize, 0 );
     m_checkBoxFindItIcon->SetValue(true);
     fgSizer1->Add( m_checkBoxFindItIcon, 0, wxALL, 5 );
 
     wxString m_radioBox1Choices[] = { _("blank"), _T("\"0\"") };
     int m_radioBox1NChoices = sizeof( m_radioBox1Choices ) / sizeof( wxString );
-    m_radioBox1 = new wxRadioBox( this, wxID_ANY, _("If Value of Column \"Balance\" = 0, set Value to"), wxDefaultPosition, wxDefaultSize, m_radioBox1NChoices, m_radioBox1Choices, 1, wxRA_SPECIFY_ROWS );
+    m_radioBox1 = new wxRadioBox( page, wxID_ANY, _("If Value of Column \"Balance\" = 0, set Value to"), wxDefaultPosition, wxDefaultSize, m_radioBox1NChoices, m_radioBox1Choices, 1, wxRA_SPECIFY_ROWS );
     m_radioBox1->SetSelection( 0 );
     fgSizer1->Add( m_radioBox1, 0, wxALL, 5 );
 
     wxString m_radioBox11Choices[] = { _("blank"), _("\"No\"") };
     int m_radioBox11NChoices = sizeof( m_radioBox11Choices ) / sizeof( wxString );
-    m_radioBox11 = new wxRadioBox( this, wxID_ANY, _("If Value of Column \"Buy\" = No, set Value to"), wxDefaultPosition, wxDefaultSize, m_radioBox11NChoices, m_radioBox11Choices, 1, wxRA_SPECIFY_ROWS );
+    m_radioBox11 = new wxRadioBox( page, wxID_ANY, _("If Value of Column \"Buy\" = No, set Value to"), wxDefaultPosition, wxDefaultSize, m_radioBox11NChoices, m_radioBox11Choices, 1, wxRA_SPECIFY_ROWS );
     m_radioBox11->SetSelection( 0 );
     fgSizer1->Add( m_radioBox11, 0, wxALL, 5 );
 
     wxString m_radioBox5Choices[] = { _("Yes"), _("No") };
     int m_radioBox5NChoices = sizeof( m_radioBox5Choices ) / sizeof( wxString );
-    m_radioBox5 = new wxRadioBox( this, wxID_ANY, _("Use last row values as default for new row"), wxDefaultPosition, wxDefaultSize, m_radioBox5NChoices, m_radioBox5Choices, 1, wxRA_SPECIFY_ROWS );
+    m_radioBox5 = new wxRadioBox( page, wxID_ANY, _("Use last row values as default for new row"), wxDefaultPosition, wxDefaultSize, m_radioBox5NChoices, m_radioBox5Choices, 1, wxRA_SPECIFY_ROWS );
     m_radioBox5->SetSelection( 0 );
     fgSizer1->Add( m_radioBox5, 0, wxALL, 5 );
 
     bSizer10->Add( fgSizer1, 0, 0, 5 );
 
-    m_staticline1 = new wxStaticLine( this, wxID_ANY, wxDefaultPosition, wxDefaultSize, wxLI_HORIZONTAL );
+    m_staticline1 = new wxStaticLine( page, wxID_ANY, wxDefaultPosition, wxDefaultSize, wxLI_HORIZONTAL );
     bSizer10->Add( m_staticline1, 0, wxEXPAND | wxALL, 5 );
 
     m_sdbSizer2 = new wxStdDialogButtonSizer();
@@ -408,17 +418,24 @@ OptionsDialog::OptionsDialog( wxWindow* parent, findit_pi* p, wxWindowID id, con
     m_sdbSizer2Cancel = new wxButton( this, wxID_CANCEL );
     m_sdbSizer2->AddButton( m_sdbSizer2Cancel );
     m_sdbSizer2->Realize();
+#ifdef OWN_TITLE_ROW
+    page->SetSizer( bSizer10 );
+    AddDialogPage( this, page, m_sdbSizer2 );
+#else
     bSizer10->Add( m_sdbSizer2, 0, wxALIGN_CENTER, 5 );
 
     this->SetSizer( bSizer10 );
     this->Layout();
 
     this->Centre( wxBOTH );
+#endif
 
     // Connect Events
     this->Connect( wxEVT_INIT_DIALOG, wxInitDialogEventHandler( OptionsDialog::OnInitDialog ) );
 
+#ifndef OWN_TITLE_ROW
     this->Fit();
+#endif
 }
 
 OptionsDialog::~OptionsDialog()

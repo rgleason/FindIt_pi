@@ -71,7 +71,7 @@ set(LONG_DESCRIPTION "Stowage PlugIn for OpenCPN")
 
 set(VERSION_MAJOR "1")
 set(VERSION_MINOR "3")
-set(VERSION_PATCH "58")
+set(VERSION_PATCH "59")
 set(VERSION_TWEAK "0")
 set(VERSION_DATE  "15/12/2026")#DD/MM/YYYY format
 set(OCPN_MIN_VERSION "ov58")
@@ -183,6 +183,7 @@ SET(HDRS
      include/findit_pi.h
      include/gui.h
      include/icons.h
+     include/title_row.h
 )
 
 

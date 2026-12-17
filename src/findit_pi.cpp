@@ -173,6 +173,10 @@ void findit_pi::SaveWindow()
 void findit_pi::PlaceWindow()
 {
     const bool known = m_windowWidth > 100 && m_windowHeight > 100;
+#ifdef __OCPN__ANDROID__
+    if(!known)
+        return;     // the dialog has sized itself to the screen
+#endif
     const int width = known ? m_windowWidth : 943;
     const int height = known ? m_windowHeight : 518;
 
