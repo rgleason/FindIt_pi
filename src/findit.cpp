@@ -17,6 +17,7 @@
 #include "findit.h"
 #include "findit_pi.h"
 #include "tinyxml.h"
+#include "touch_columns.h"
 
 #include <algorithm>
 #include <string>
@@ -36,6 +37,21 @@
 // Column widths of the material and provisions lists, for 96 DPI
 static const int defaultWidth[MainDialog::ITEM_COLUMNS] =
     { 40, 55, 50, 50, 60, 70, 200, 80, 80, 80, 80, 80, 80, 150 };
+
+// The same for the locations and units lists, as set in gui.cpp
+static const int defaultLocationWidth = 104, defaultUnitWidth = 82;
+
+#ifdef OWN_TITLE_ROW
+double FindItScale()
+{
+    // Always the same, so that saved widths are restored correctly
+    static double scale = 0;
+    if(scale > 0) return scale;
+    if(!GetOCPNCanvasWindow()) return 1;
+    scale = wxMax(1.0, android_dialog::ScreenScale());
+    return scale;
+}
+#endif
 
 // Column names in the data file are c0, c1, ...
 static std::string ColumnName(int col)
@@ -109,6 +125,16 @@ MainDialog::MainDialog(wxWindow* parent,findit_pi *p) : FindItDialog( parent )
     m_buttonDeleteLineFood->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { deleteLines(m_gridFood); });
     m_buttonDeleteLineLocations->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { deleteLines(m_gridLocations); });
     m_buttonDeleteLineUnits->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { deleteLines(m_gridUnits); });
+
+    wxGrid* grids[] = { m_gridMaterial, m_gridFood, m_gridLocations, m_gridUnits };
+    for(int i = 0; i < 4; i++)
+    {
+        EnableTouchColResize(grids[i], FindItFromDIP(this, 16));
+        if(getItems(grids[i])) continue;
+        for(int col = 0; col < grids[i]->GetNumberCols(); col++)
+            grids[i]->SetColSize(col, FindItFromDIP(this, fitToLabel(grids[i], col,
+                grids[i] == m_gridUnits ? defaultUnitWidth : defaultLocationWidth)));
+    }
 }
 
 MainDialog::~MainDialog()
@@ -218,9 +244,21 @@ void MainDialog::setupItemGrid(ItemGrid& items)
 
     for(int col = 0; col < ITEM_COLUMNS; col++)
     {
-        items.width[col] = defaultWidth[col];
-        grid->SetColSize(col, FindItFromDIP(this, defaultWidth[col]));
+        items.width[col] = fitToLabel(grid, col, defaultWidth[col]);
+        grid->SetColSize(col, FindItFromDIP(this, items.width[col]));
     }
+}
+
+// This width for 96 DPI, or more if the label of the column needs it
+int MainDialog::fitToLabel(wxGrid* grid, int col, int width)
+{
+    const wxFont font = grid->GetLabelFont();
+    int text = 0, height = 0;
+    grid->GetTextExtent(grid->GetColLabelValue(col), &text, &height, NULL, NULL, &font);
+#ifdef OWN_TITLE_ROW
+    text = text * 115 / 100;    // Android draws it larger than it measures
+#endif
+    return wxMax(width, FindItToDIP(this, text) + 10);
 }
 
 MainDialog::ItemGrid* MainDialog::getItems(wxGrid* grid)
@@ -292,11 +330,21 @@ void MainDialog::applyColors()
     // DimeWindow() leaves the cells of a grid without a background color in
     // daylight, which is drawn in black
     wxColour background = *wxWHITE, text = *wxBLACK;
+#ifdef OWN_TITLE_ROW
+    const android_dialog::Colours colours = android_dialog::OpenCPNColours();
+    background = colours.field;
+    text = colours.text;
+    android_dialog::StyleControls(this);
+    m_titleRow->SetColours();
+    this->Refresh();
+#else
     if(pPlugin->isDarkScheme())
     {
-        GetGlobalColor("DILG1", &background);
+        // not DILG1: at dusk it is nearly the same grey as the text
+        GetGlobalColor("DILG2", &background);
         GetGlobalColor("DILG3", &text);
     }
+#endif
 
     wxGrid* grids[] = { m_gridMaterial, m_gridFood, m_gridLocations, m_gridUnits };
     for(int i = 0; i < 4; i++)
@@ -401,7 +449,11 @@ void MainDialog::cellSelected(ItemGrid& items, wxGridEvent& event)
     const int last = items.lastRow;
     items.lastRow = -1;
     if(last >= 0 && last < rows && grid->IsRowShown(last) && (last != row || col != REMARKS))
+    {
         grid->AutoSizeRow(last,false);
+        if(grid->GetRowSize(last) < grid->GetDefaultRowSize())
+            grid->SetRowSize(last, grid->GetDefaultRowSize());
+    }
 
     if(col == REMARKS && grid->IsRowShown(row))
     {
@@ -907,6 +959,9 @@ void MainDialog::readWidths(TiXmlElement* element, wxGrid* grid)
             width = wxMax(width, items ? defaultWidth[i] : 80);
         }
         width = wxMin(width, 2000);
+        // never changed by the user
+        if(width == (items ? defaultWidth[i] : grid == m_gridUnits ? defaultUnitWidth : defaultLocationWidth))
+            width = fitToLabel(grid, i, width);
 
         if(items) items->width[i] = width;
         grid->SetColSize(i, FindItFromDIP(this, width));

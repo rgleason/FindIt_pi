@@ -71,9 +71,9 @@ set(LONG_DESCRIPTION "Stowage PlugIn for OpenCPN")
 
 set(VERSION_MAJOR "1")
 set(VERSION_MINOR "3")
-set(VERSION_PATCH "60")
+set(VERSION_PATCH "61")
 set(VERSION_TWEAK "0")
-set(VERSION_DATE  "27/12/2026")#DD/MM/YYYY format
+set(VERSION_DATE  "29/12/2026")#DD/MM/YYYY format
 set(OCPN_MIN_VERSION "ov58")
 
 set(OCPN_API_VERSION_MAJOR "1")
@@ -176,6 +176,8 @@ SET(SRCS
 	src/findit.cpp
 	src/icons.cpp
 	src/gui.cpp
+	src/android_dialog.cpp
+	src/touch_columns.cpp
  )
  
 SET(HDRS
@@ -183,7 +185,8 @@ SET(HDRS
      include/findit_pi.h
      include/gui.h
      include/icons.h
-     include/title_row.h
+     include/android_dialog.h
+     include/touch_columns.h
 )
 
 

@@ -7,7 +7,31 @@
 
 #include "gui.h"
 #include "findit.h"
-#include "title_row.h"
+#include "android_dialog.h"
+
+#include <wx/wrapsizer.h>
+
+// On Android the grids get scroll bars that a finger can use
+static wxWindow* GridParent( wxWindow* page )
+{
+#ifdef OWN_TITLE_ROW
+    return new android_dialog::ScrolledGrid( page );
+#else
+    return page;
+#endif
+}
+
+// What to put into the sizer for a grid made with GridParent()
+static wxWindow* GridItem( wxGrid* grid )
+{
+#ifdef OWN_TITLE_ROW
+    android_dialog::ScrolledGrid* item = static_cast<android_dialog::ScrolledGrid*>( grid->GetParent() );
+    item->SetGrid( grid );
+    return item;
+#else
+    return grid;
+#endif
+}
 
 ///////////////////////////////////////////////////////////////////////////
 
@@ -23,8 +47,8 @@ FindItDialog::FindItDialog( wxWindow* parent, wxWindowID id, const wxString& tit
     wxBoxSizer* bSizer2;
     bSizer2 = new wxBoxSizer( wxVERTICAL );
        
-    wxBoxSizer* bSizer7;
-    bSizer7 = new wxBoxSizer( wxHORIZONTAL );
+    wxSizer* bSizer7;    // continues on the next line in a narrow window
+    bSizer7 = new wxWrapSizer( wxHORIZONTAL, wxREMOVE_LEADING_SPACES );
 
     m_buttonaddLineMaterial = new wxButton( m_panel1, wxID_ANY, _("Add Line"), wxDefaultPosition, wxDefaultSize, 0 );
     m_buttonaddLineMaterial->SetToolTip( _("Append a row\nDelete a row = Key <Del>") );
@@ -36,22 +60,24 @@ FindItDialog::FindItDialog( wxWindow* parent, wxWindowID id, const wxString& tit
 
     m_staticText1 = new wxStaticText( m_panel1, wxID_ANY, _("Enter Searchstring:"), wxDefaultPosition, wxDefaultSize, 0 );
     m_staticText1->Wrap( -1 );
-    bSizer7->Add( m_staticText1, 0, wxALL|wxALIGN_CENTER_VERTICAL, 5 );
+    wxBoxSizer* bSizer7Search = new wxBoxSizer( wxHORIZONTAL );
+    bSizer7Search->Add( m_staticText1, 0, wxALL|wxALIGN_CENTER_VERTICAL, 5 );
 
     m_textCtrl1 = new wxTextCtrl( m_panel1, wxID_ANY, wxEmptyString, wxDefaultPosition, wxDefaultSize, 0 );
     m_textCtrl1->SetToolTip( _("Separate more than one string with a blank") );
     m_textCtrl1->SetMinSize( wxSize( FindItFromDIP( this, 300 ),-1 ) );
 
-    bSizer7->Add( m_textCtrl1, 0, wxALL|wxALIGN_CENTER_VERTICAL, 5 );
+    bSizer7Search->Add( m_textCtrl1, 0, wxALL|wxALIGN_CENTER_VERTICAL, 5 );
 
     m_buttonBuyItMaterial = new wxButton( m_panel1, wxID_ANY, _("Buy it"), wxDefaultPosition, wxDefaultSize, 0 );
     m_buttonBuyItMaterial->SetToolTip( _("If the logbook-plugin is installed send a list\nwith checked items to 'Logbook/Maintenance/Buy Parts'") );
 
     bSizer7->Add( m_buttonBuyItMaterial, 0, wxALL, 5 );
+    bSizer7->Add( bSizer7Search, 0, wxALIGN_CENTER_VERTICAL );
 
     bSizer2->Add( bSizer7, 0, wxEXPAND, 5 );
 
-    m_gridMaterial = new wxGrid( m_panel1, wxID_ANY, wxDefaultPosition, wxDefaultSize, 0 );
+    m_gridMaterial = new wxGrid( GridParent( m_panel1 ), wxID_ANY, wxDefaultPosition, wxDefaultSize, 0 );
 
     // Grid
     m_gridMaterial->CreateGrid( 0, 14 );
@@ -90,7 +116,7 @@ FindItDialog::FindItDialog( wxWindow* parent, wxWindowID id, const wxString& tit
 
     // Cell Defaults
     m_gridMaterial->SetDefaultCellAlignment( wxALIGN_LEFT, wxALIGN_CENTRE );
-    bSizer2->Add( m_gridMaterial, 1, wxALL|wxEXPAND, 5 );
+    bSizer2->Add( GridItem( m_gridMaterial ), 1, wxALL|wxEXPAND, 5 );
 
     m_panel1->SetSizer( bSizer2 );
     m_panel1->Layout();
@@ -100,8 +126,8 @@ FindItDialog::FindItDialog( wxWindow* parent, wxWindowID id, const wxString& tit
     wxBoxSizer* bSizer3;
     bSizer3 = new wxBoxSizer( wxVERTICAL );
 
-    wxBoxSizer* bSizer4;
-    bSizer4 = new wxBoxSizer( wxHORIZONTAL );
+    wxSizer* bSizer4;    // continues on the next line in a narrow window
+    bSizer4 = new wxWrapSizer( wxHORIZONTAL, wxREMOVE_LEADING_SPACES );
 
     m_buttonaddLineFood = new wxButton( m_panel2, wxID_ANY, _("Add Line"), wxDefaultPosition, wxDefaultSize, 0 );
     m_buttonaddLineFood->SetToolTip( _("Append a row\nDelete a row = Key <Del>") );
@@ -113,22 +139,24 @@ FindItDialog::FindItDialog( wxWindow* parent, wxWindowID id, const wxString& tit
 
     m_staticText2 = new wxStaticText( m_panel2, wxID_ANY, _("Enter Searchstring:"), wxDefaultPosition, wxDefaultSize, 0 );
     m_staticText2->Wrap( -1 );
-    bSizer4->Add( m_staticText2, 0, wxALL|wxALIGN_CENTER_VERTICAL, 5 );
+    wxBoxSizer* bSizer4Search = new wxBoxSizer( wxHORIZONTAL );
+    bSizer4Search->Add( m_staticText2, 0, wxALL|wxALIGN_CENTER_VERTICAL, 5 );
 
     m_textCtrl11 = new wxTextCtrl( m_panel2, wxID_ANY, wxEmptyString, wxDefaultPosition, wxDefaultSize, 0 );
     m_textCtrl11->SetToolTip( _("Separate more than one string with a blank") );
     m_textCtrl11->SetMinSize( wxSize( FindItFromDIP( this, 300 ),-1 ) );
 
-    bSizer4->Add( m_textCtrl11, 0, wxALL|wxALIGN_CENTER_VERTICAL, 5 );
+    bSizer4Search->Add( m_textCtrl11, 0, wxALL|wxALIGN_CENTER_VERTICAL, 5 );
 
     m_buttonBuyItFood = new wxButton( m_panel2, wxID_ANY, _("Buy it"), wxDefaultPosition, wxDefaultSize, 0 );
     m_buttonBuyItFood->SetToolTip( _("If the logbook-plugin is installed send a list\nwith checked items to 'Logbook/Maintenance/Buy Parts'") );
 
     bSizer4->Add( m_buttonBuyItFood, 0, wxALL, 5 );
+    bSizer4->Add( bSizer4Search, 0, wxALIGN_CENTER_VERTICAL );
 
     bSizer3->Add( bSizer4, 0, wxEXPAND, 5 );
 
-    m_gridFood = new wxGrid( m_panel2, wxID_ANY, wxDefaultPosition, wxDefaultSize, 0 );
+    m_gridFood = new wxGrid( GridParent( m_panel2 ), wxID_ANY, wxDefaultPosition, wxDefaultSize, 0 );
 
     // Grid
     m_gridFood->CreateGrid( 0, 14 );
@@ -166,7 +194,7 @@ FindItDialog::FindItDialog( wxWindow* parent, wxWindowID id, const wxString& tit
 
     // Cell Defaults
     m_gridFood->SetDefaultCellAlignment( wxALIGN_LEFT, wxALIGN_TOP );
-    bSizer3->Add( m_gridFood, 1, wxALL|wxEXPAND, 5 );
+    bSizer3->Add( GridItem( m_gridFood ), 1, wxALL|wxEXPAND, 5 );
 
     m_panel2->SetSizer( bSizer3 );
     m_panel2->Layout();
@@ -187,7 +215,7 @@ FindItDialog::FindItDialog( wxWindow* parent, wxWindowID id, const wxString& tit
 
     bSizer5->Add( bSizer6, 0, wxEXPAND, 5 );
 
-    m_gridLocations = new wxGrid( m_panel3, wxID_ANY, wxDefaultPosition, wxDefaultSize, 0 );
+    m_gridLocations = new wxGrid( GridParent( m_panel3 ), wxID_ANY, wxDefaultPosition, wxDefaultSize, 0 );
 
     // Grid
     m_gridLocations->CreateGrid( 0, 6 );
@@ -223,7 +251,7 @@ FindItDialog::FindItDialog( wxWindow* parent, wxWindowID id, const wxString& tit
 
     // Cell Defaults
     m_gridLocations->SetDefaultCellAlignment( wxALIGN_LEFT, wxALIGN_TOP );
-    bSizer5->Add( m_gridLocations, 1, wxALL|wxEXPAND, 5 );
+    bSizer5->Add( GridItem( m_gridLocations ), 1, wxALL|wxEXPAND, 5 );
 
     m_panel3->SetSizer( bSizer5 );
     m_panel3->Layout();
@@ -244,7 +272,7 @@ FindItDialog::FindItDialog( wxWindow* parent, wxWindowID id, const wxString& tit
 
     bSizer21->Add( bSizer71, 0, wxEXPAND, 5 );
 
-    m_gridUnits = new wxGrid( m_panel4, wxID_ANY, wxDefaultPosition, wxDefaultSize, 0 );
+    m_gridUnits = new wxGrid( GridParent( m_panel4 ), wxID_ANY, wxDefaultPosition, wxDefaultSize, 0 );
 
     // Grid
     m_gridUnits->CreateGrid( 0, 1 );
@@ -271,7 +299,7 @@ FindItDialog::FindItDialog( wxWindow* parent, wxWindowID id, const wxString& tit
 
     // Cell Defaults
     m_gridUnits->SetDefaultCellAlignment( wxALIGN_LEFT, wxALIGN_CENTRE );
-    bSizer21->Add( m_gridUnits, 1, wxALL|wxEXPAND, 5 );
+    bSizer21->Add( GridItem( m_gridUnits ), 1, wxALL|wxEXPAND, 5 );
 
     m_panel4->SetSizer( bSizer21 );
     m_panel4->Layout();
@@ -293,7 +321,7 @@ FindItDialog::FindItDialog( wxWindow* parent, wxWindowID id, const wxString& tit
 
     this->Centre( wxBOTH );
 #ifdef OWN_TITLE_ROW
-    AddDialogTitleRow( this, wxSize( 110 * GetCharWidth(), 40 * GetCharHeight() ) );
+    m_titleRow = android_dialog::SetUpDialog( this );
 #endif
 
     // Connect Events
@@ -365,6 +393,19 @@ FindItDialog::~FindItDialog()
 
 }
 
+// Adds a choice with its title to the sizer
+static OptionsDialog::Choice* NewChoice( wxWindow* page, wxSizer* sizer, const wxString& title, int count, const wxString* choices )
+{
+#ifdef OWN_TITLE_ROW
+    sizer->Add( new wxStaticText( page, wxID_ANY, title ), 0, wxLEFT|wxRIGHT|wxTOP, 5 );
+    OptionsDialog::Choice* choice = new wxChoice( page, wxID_ANY, wxDefaultPosition, wxDefaultSize, count, choices );
+#else
+    OptionsDialog::Choice* choice = new wxRadioBox( page, wxID_ANY, title, wxDefaultPosition, wxDefaultSize, count, choices, 1, wxRA_SPECIFY_ROWS );
+#endif
+    sizer->Add( choice, 0, wxALL, 5 );
+    return choice;
+}
+
 OptionsDialog::OptionsDialog( wxWindow* parent, findit_pi* p, wxWindowID id, const wxString& title, const wxPoint& pos, const wxSize& size, long style ) : wxDialog( parent, id, title, pos, size, style )
 {
     this->parent = p;
@@ -372,7 +413,8 @@ OptionsDialog::OptionsDialog( wxWindow* parent, findit_pi* p, wxWindowID id, con
     this->SetSizeHints( wxDefaultSize, wxDefaultSize );
 
 #ifdef OWN_TITLE_ROW
-    wxWindow* page = NewScrolledPage( this );
+    android_dialog::ScrolledPage* scrolled = new android_dialog::ScrolledPage( this );
+    wxWindow* page = scrolled->Contents();
 #else
     wxWindow* page = this;
 #endif
@@ -391,21 +433,18 @@ OptionsDialog::OptionsDialog( wxWindow* parent, findit_pi* p, wxWindowID id, con
 
     wxString m_radioBox1Choices[] = { _("blank"), _T("\"0\"") };
     int m_radioBox1NChoices = sizeof( m_radioBox1Choices ) / sizeof( wxString );
-    m_radioBox1 = new wxRadioBox( page, wxID_ANY, _("If Value of Column \"Balance\" = 0, set Value to"), wxDefaultPosition, wxDefaultSize, m_radioBox1NChoices, m_radioBox1Choices, 1, wxRA_SPECIFY_ROWS );
+    m_radioBox1 = NewChoice( page, fgSizer1, _("If Value of Column \"Balance\" = 0, set Value to"), m_radioBox1NChoices, m_radioBox1Choices );
     m_radioBox1->SetSelection( 0 );
-    fgSizer1->Add( m_radioBox1, 0, wxALL, 5 );
 
     wxString m_radioBox11Choices[] = { _("blank"), _("\"No\"") };
     int m_radioBox11NChoices = sizeof( m_radioBox11Choices ) / sizeof( wxString );
-    m_radioBox11 = new wxRadioBox( page, wxID_ANY, _("If Value of Column \"Buy\" = No, set Value to"), wxDefaultPosition, wxDefaultSize, m_radioBox11NChoices, m_radioBox11Choices, 1, wxRA_SPECIFY_ROWS );
+    m_radioBox11 = NewChoice( page, fgSizer1, _("If Value of Column \"Buy\" = No, set Value to"), m_radioBox11NChoices, m_radioBox11Choices );
     m_radioBox11->SetSelection( 0 );
-    fgSizer1->Add( m_radioBox11, 0, wxALL, 5 );
 
     wxString m_radioBox5Choices[] = { _("Yes"), _("No") };
     int m_radioBox5NChoices = sizeof( m_radioBox5Choices ) / sizeof( wxString );
-    m_radioBox5 = new wxRadioBox( page, wxID_ANY, _("Use last row values as default for new row"), wxDefaultPosition, wxDefaultSize, m_radioBox5NChoices, m_radioBox5Choices, 1, wxRA_SPECIFY_ROWS );
+    m_radioBox5 = NewChoice( page, fgSizer1, _("Use last row values as default for new row"), m_radioBox5NChoices, m_radioBox5Choices );
     m_radioBox5->SetSelection( 0 );
-    fgSizer1->Add( m_radioBox5, 0, wxALL, 5 );
 
     bSizer10->Add( fgSizer1, 0, 0, 5 );
 
@@ -420,7 +459,11 @@ OptionsDialog::OptionsDialog( wxWindow* parent, findit_pi* p, wxWindowID id, con
     m_sdbSizer2->Realize();
 #ifdef OWN_TITLE_ROW
     page->SetSizer( bSizer10 );
-    AddDialogPage( this, page, m_sdbSizer2 );
+    wxBoxSizer* outer = new wxBoxSizer( wxVERTICAL );
+    outer->Add( scrolled, 1, wxEXPAND );
+    outer->Add( m_sdbSizer2, 0, wxALIGN_CENTER, 5 );
+    this->SetSizer( outer );
+    android_dialog::SetUpDialog( this, { scrolled } );
 #else
     bSizer10->Add( m_sdbSizer2, 0, wxALIGN_CENTER, 5 );
 

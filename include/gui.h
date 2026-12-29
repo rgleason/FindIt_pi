@@ -29,8 +29,11 @@
 #include <wx/dialog.h>
 #include <wx/checkbox.h>
 #include <wx/radiobox.h>
+#include <wx/choice.h>
 #include <wx/statline.h>
 #include <wx/event.h>
+
+#include "android_dialog.h"
 
 
 ///////////////////////////////////////////////////////////////////////////
@@ -60,6 +63,9 @@ protected:
     wxStdDialogButtonSizer* m_sdbSizer;
     wxButton* m_sdbSizerOK;
     wxButton* m_sdbSizerCancel;
+#ifdef OWN_TITLE_ROW
+    android_dialog::TitleRow* m_titleRow;
+#endif
 
     // Virtual event handlers, overide them in your derived class
     virtual void OnCloseDialog( wxCloseEvent& event )
@@ -220,10 +226,17 @@ protected:
 
 
 public:
+    // Radio buttons are too small for a finger on Android
+#ifdef OWN_TITLE_ROW
+    typedef wxChoice Choice;
+#else
+    typedef wxRadioBox Choice;
+#endif
+
     wxCheckBox* m_checkBoxFindItIcon;
-    wxRadioBox* m_radioBox1;
-    wxRadioBox* m_radioBox11;
-    wxRadioBox* m_radioBox5;
+    Choice* m_radioBox1;
+    Choice* m_radioBox11;
+    Choice* m_radioBox5;
 
     OptionsDialog( wxWindow* parent, findit_pi* p, wxWindowID id = wxID_ANY, const wxString& title = _("FindIt Options"), const wxPoint& pos = wxDefaultPosition, const wxSize& size = wxSize( 257,257 ), long style = wxDEFAULT_DIALOG_STYLE );
     ~OptionsDialog();

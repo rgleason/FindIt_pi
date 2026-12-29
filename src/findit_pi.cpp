@@ -164,8 +164,12 @@ void findit_pi::SaveWindow()
     {
         m_windowX = m_pFindItWindow->GetPosition().x;
         m_windowY = m_pFindItWindow->GetPosition().y;
-        m_windowWidth = FindItToDIP(m_pFindItWindow, m_pFindItWindow->GetSize().x);
-        m_windowHeight = FindItToDIP(m_pFindItWindow, m_pFindItWindow->GetSize().y);
+        m_windowWidth = m_pFindItWindow->GetSize().x;
+        m_windowHeight = m_pFindItWindow->GetSize().y;
+#ifndef OWN_TITLE_ROW   // pixels on Android
+        m_windowWidth = FindItToDIP(m_pFindItWindow, m_windowWidth);
+        m_windowHeight = FindItToDIP(m_pFindItWindow, m_windowHeight);
+#endif
         SaveConfig();
     }
 }
@@ -173,10 +177,20 @@ void findit_pi::SaveWindow()
 void findit_pi::PlaceWindow()
 {
     const bool known = m_windowWidth > 100 && m_windowHeight > 100;
-#ifdef __OCPN__ANDROID__
+#ifdef OWN_TITLE_ROW
+    wxRect rect(m_windowX, m_windowY, m_windowWidth, m_windowHeight);
     if(!known)
-        return;     // the dialog has sized itself to the screen
-#endif
+    {
+        // room for a good number of lines
+        const wxRect screen = android_dialog::UsableScreen();
+        const int line = android_dialog::LineHeight();
+        rect.SetSize(wxSize(wxMin(45 * line, screen.width * 95 / 100),
+                            wxMin(32 * line, screen.height * 95 / 100)));
+        rect.SetPosition(screen.GetPosition() +
+                         (screen.GetSize() - rect.GetSize()) / 2);
+    }
+    android_dialog::PlaceOnScreen(m_pFindItWindow, rect);
+#else
     const int width = known ? m_windowWidth : 943;
     const int height = known ? m_windowHeight : 518;
 
@@ -193,6 +207,7 @@ void findit_pi::PlaceWindow()
 
     if(!move)
         m_pFindItWindow->Centre(wxBOTH);
+#endif
 }
 
 void findit_pi::CloseFindItWindow()
@@ -296,7 +311,9 @@ void findit_pi::SetColorScheme(PI_ColorScheme cs)
     m_colorScheme = cs;
     if (NULL == m_pFindItWindow)
         return;
+#ifndef OWN_TITLE_ROW   // has a style of its own
     DimeWindow(m_pFindItWindow);
+#endif
     m_pFindItWindow->applyColors();
 }
 
@@ -355,9 +372,11 @@ void findit_pi::ShowPreferencesDialog( wxWindow* parent )
 
     OptionsDialog* dlg = new OptionsDialog(parent,this);
 
+#ifndef OWN_TITLE_ROW   // has a style of its own
     wxColour cl;
     GetGlobalColor(_T("DILG1"), &cl);
     dlg->SetBackgroundColour(cl);
+#endif
 
 //	dlg->m_checkBoxShowLogbook->SetValue(m_bLOGShowIcon);
 
@@ -383,7 +402,7 @@ void findit_pi::ShowPreferencesDialog( wxWindow* parent )
         }
         SaveConfig();
     }
-    delete dlg;
+    dlg->Destroy();
 }
 
 void findit_pi::SaveConfig()
