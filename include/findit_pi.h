@@ -84,7 +84,7 @@ public:
     void SetDefaults(void);
 
     void SaveWindow();          // remember the size and position
-    void CloseFindItWindow();   // without saving the data
+    void CloseFindItWindow(bool now = false);   // without saving the data; now: the plugin is unloaded
     bool isDarkScheme();
 	
 	void OnPanelPaint(wxPaintEvent& event);

@@ -140,8 +140,11 @@ bool findit_pi::DeInit(void)
     {
         // OpenCPN is closing, or the plugin is being disabled
         m_pFindItWindow->saveData();
-        CloseFindItWindow();
+        CloseFindItWindow(true);
     }
+#ifdef OWN_TITLE_ROW
+    android_dialog::ReleaseTouch();
+#endif
     return true;
 }
 
@@ -210,7 +213,7 @@ void findit_pi::PlaceWindow()
 #endif
 }
 
-void findit_pi::CloseFindItWindow()
+void findit_pi::CloseFindItWindow(bool now)
 {
     if(!m_pFindItWindow)
         return;
@@ -219,7 +222,10 @@ void findit_pi::CloseFindItWindow()
     MainDialog* window = m_pFindItWindow;
     m_pFindItWindow = NULL;
     window->Hide();
-    window->Destroy();
+    if(now)
+        delete window;
+    else
+        window->Destroy();
 
     if(m_bFINDITShowIcon)
         SetToolbarItemState(m_leftclick_tool_id, false);
